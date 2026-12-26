@@ -41,7 +41,7 @@ def color_field_menu(kwargs):
     preferred.extend(sorted(name for name in available if name not in preferred))
     result = []
     for name in preferred:
-        label = _field_label(name)
+        label = _field_label(name, available[name])
         if scope != "current":
             count = counts.get(name, 0)
             label += (
@@ -207,7 +207,7 @@ def _menu_tokens(flat_menu):
 # F and the Cauchy stress, which is all the PolyFEM node's default Minimal
 # Fields output writes -- else the displacement.
 _DEFAULT_COLOR_FIELDS = ("von_mises", "von_mises_derived", "solution_mag",
-                         "solution")
+                         "solution", "temperature", "velocity", "displacement")
 
 
 def _first_color_field(node):

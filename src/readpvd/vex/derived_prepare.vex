@@ -15,7 +15,8 @@ vector zero_v = {0, 0, 0};
 
 setdetailattrib(0, "__derived_fill_von_mises", 0, "set");
 
-if (haspointattrib(0, "solution") && (all_fields || color == "solution_mag"))
+if ((pointattribsize(0, "solution") == 3 || pointattribsize(0, "displacement") == 3)
+    && (all_fields || color == "solution_mag"))
     addpointattrib(0, "solution_mag", 0.0);
 
 int have_F = haspointattrib(0, "F_1") && haspointattrib(0, "F_2")

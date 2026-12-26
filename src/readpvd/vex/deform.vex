@@ -1,3 +1,8 @@
 v@rest = v@P;
-if (chi("../show_deformed") && haspointattrib(0, "solution"))
-    v@P += v@solution;
+// Scalar solutions and velocities never move points. Read dynamically so
+// VEX does not create a phantom vector "solution" on flow meshes.
+if (chi("../show_deformed")) {
+    string field = pointattribsize(0, "solution") == 3 ? "solution" : "displacement";
+    if (pointattribsize(0, field) == 3)
+        v@P += vector(point(0, field, @ptnum));
+}

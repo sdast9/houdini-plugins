@@ -34,7 +34,7 @@ def legend_title_text(node, comparison=None):
         return custom
     field = node.evalParm("color_attrib")
     reduction = _menu_token(node, "color_reduction")
-    label = _field_label(field)
+    label = _field_label(field, _available_fields(node).get(field) if field == "solution" else None)
     if reduction not in ("", "auto"):
         label += " - " + REDUCTION_LABELS.get(reduction, reduction)
     units = "%" if _percent_reference(node, comparison) else node.evalParm("field_units").strip()

@@ -112,8 +112,8 @@ def _mesh_field(mesh, field):
         return all(name in names for name in wanted)
 
     if field == "solution_mag":
-        return np.linalg.norm(array("solution"), axis=1) \
-            if have("solution") else None
+        vectors = _solution_vectors(mesh)
+        return np.linalg.norm(vectors, axis=1) if vectors is not None else None
     if not have("F_1", "F_2", "F_3"):
         return None
 
@@ -512,7 +512,7 @@ def probe_readout(node, point_number):
         if for_color is not None:
             smoothed = point.attribValue(for_color)
             lines.append(
-                f"Displayed (smoothed {_field_label(color_attrib)}): "
+                f"Displayed (smoothed {_field_label(color_attrib, _available_fields(node).get(color_attrib))}): "
                 f"{_fmt(smoothed)}"
                 + (f" {comparison_units}" if comparison_units else ""))
     seen_names = set()
@@ -530,7 +530,7 @@ def probe_readout(node, point_number):
         text = _fmt(value)
         units = (comparison_units if name == "reference_comparison" else
                  units_text if name == color_attrib else "")
-        lines.append(f"{_field_label(name)}: {text}"
+        lines.append(f"{_field_label(name, attrib.size())}: {text}"
                      + (f" {units}" if units else ""))
     return position, "\n".join(lines)
 

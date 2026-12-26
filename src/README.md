@@ -51,6 +51,16 @@ Remeshing, Transform, Render, and Output have their own `.ds` files. Event
 hooks live beside the builder, and the viewport picker lives in
 [`polyfem/sections/ViewerStateModule.py`](polyfem/sections/ViewerStateModule.py).
 
+## PolyFEM Fields & Flow
+
+[`fields/build.py`](fields/build.py) packages a separate object with an embedded
+boundary preview and saved-result display. The [parameter templates](fields/parms/__init__.py)
+adapt to the selected problem. [The runtime manifest](fields/runtime_manifest.py)
+embeds the shared mesh readers, SOP mesh checks and PolyFEM launcher with the
+companion's own mesh, sideset, physics, run and display code. A normal solve
+needs the Fields library and the fork's binary. Read PVD is optional.
+See [the guide](../docs/fields.md) and [solver checks](../tests/test_fields_hda.py).
+
 ## Read PVD
 
 - [`readpvd/runtime/`](readpvd/runtime/) starts with HDF5 support, field and
@@ -76,7 +86,7 @@ direct volume SOP import and `writeMSH` both embed
 share validation. A homogeneous solid with at least 256 primitives can
 transfer point numbers to vertices on a private copy with Attribute Promote.
 Small or mixed meshes and attribute name collisions use the primitive walk.
-The four manifests include [`common/hex_quality.py`](common/hex_quality.py)
+All five manifests include [`common/hex_quality.py`](common/hex_quality.py)
 for consistent trilinear hexahedron checks in reading, staging and export.
 Run
 `hython src/write_msh/build.py` to rebuild its project library on its own.
@@ -91,9 +101,9 @@ hython src/build_all.py
 hython src/common/hda_fingerprint.py --dir . --compare /path/to/baseline_hda_fingerprint.json
 ```
 
-The batch build writes all four project libraries. Its install step copies
-MSH Reader, PolyFEM and Read PVD into the user `otls/` directory when available.
-To capture a fingerprint for those three pipeline libraries, use
+The batch build writes all five project libraries. Its install step copies
+MSH Reader, PolyFEM, Fields & Flow and Read PVD into the user `otls/` directory when available.
+To capture a fingerprint for those four pipeline libraries, use
 `--record /path/to/fingerprint.json` with `--dir`. The
 [isolated loader tests](../tests/test_hda_modular_loader.py) check the embedded
 part contents and exercise loading and tracebacks under `hython`. The

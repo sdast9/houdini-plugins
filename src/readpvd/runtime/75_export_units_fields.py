@@ -166,7 +166,7 @@ def _is_fiber_quantity(field):
     return ":" in field and field.startswith("fiber_")
 
 
-def quantity_dimension(field):
+def quantity_dimension(field, components=None):
     """'length', 'stress', ... or 'none' (dimensionless) or None (unknown)."""
     if field == "_volume":
         return "volume"
@@ -174,6 +174,8 @@ def quantity_dimension(field):
         return "none"
     name = field[:-4] if field.endswith("_avg") else field
     base = name.rsplit("_", 1)[-1] if "_" in name else name
+    if name == "solution" and components == 1:
+        return None  # e.g. electric potential, not a displacement
     if name in ("solution", "solution_mag", "displacement"):
         return "length"
     if name == "velocity":
@@ -283,7 +285,7 @@ def export_field_menu(kwargs):
     ordered = [name for name in FIELD_LABELS if name in available]
     ordered.extend(sorted(name for name in available if name not in ordered))
     for name in ordered:
-        items.extend((name, _field_label(name)))
+        items.extend((name, _field_label(name, available[name])))
     items.extend(("_volume", "Region Volume"))
     items.extend(_fiber_menu_items(node))
     return items

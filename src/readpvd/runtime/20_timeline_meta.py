@@ -409,7 +409,7 @@ def _requirements(fields):
         name in fields for name in
         ("pk1_stress_1", "pk1_stress_2", "pk1_stress_3"))
     return {
-        "solution": "solution" in fields,
+        "solution": any(fields.get(name) in (2, 3) for name in ("solution", "displacement")),
         "deformation_gradient": has_f,
         "stress_derived": has_f and (has_cauchy or has_pk1),
     }

@@ -1,4 +1,4 @@
-"""Record or compare the interface and network of the three built HDAs.
+"""Record or compare the interface and network of the pipeline HDAs.
 
 Run with hython and point --dir at the exact library files to inspect.
 """
@@ -18,6 +18,8 @@ ASSETS = (
     ("sop_MSH_Reader.3.0.hdanc", "Sop", "MSH_Reader::3.0", "cook"),
     ("object_stevenabramowitch.dev.PolyFEM.2.0.hdanc", "Object",
      "stevenabramowitch::dev::PolyFEM::2.0", "check_setup_button"),
+    ("object_stevenabramowitch.dev.PolyFEMFields.1.0.hdanc", "Object",
+     "stevenabramowitch::dev::PolyFEMFields::1.0", "check_setup_button"),
     ("object_readPVD.1.0.hdanc", "Object", "readPVD::1.0", "refresh"),
 )
 # Sections that legitimately vary between legacy single-file and modular builds

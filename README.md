@@ -9,9 +9,15 @@ These are HDAs necessary to run a GUI for polyfem preprocessing and postprocessi
 | asset | file | replaces |
 | --- | --- | --- |
 | `stevenabramowitch::dev::PolyFEM::2.0` (Object) | `object_stevenabramowitch.dev.PolyFEM.2.0.hdanc` | `PolyFEM.IBS.0.2` |
+| `stevenabramowitch::dev::PolyFEMFields::1.0` (Object) | `object_stevenabramowitch.dev.PolyFEMFields.1.0.hdanc` | New companion |
 | `readPVD::1.0` (Object) | `object_readPVD.1.0.hdanc` | `readPVD.0.24` |
 | `MSH_Reader::3.0` (SOP) | `sop_MSH_Reader.3.0.hdanc` | `MSH_Readerv0.8` |
 | `writeMSH::2` (SOP) | `sop_writeMSH.2.hdanc` | earlier standalone writeMSH |
+
+[**PolyFEM Fields & Flow**](docs/fields.md) runs Laplace / Poisson, diffusion,
+electrostatics, Helmholtz, biharmonic, Stokes, Navier–Stokes and thermoelastic
+problems. Create it at object level and try the built-in channel or cube.
+The node displays its own results and can open them in Read PVD.
 
 The `.hdanc` files are what you install (see Setup). They are **built from
 `src/`**, which is the source of truth -- Python modules, VEX, and the
@@ -21,7 +27,7 @@ parameter interface. Rebuild any time with:
 hython src/build_all.py
 ```
 
-The batch build also copies the three pipeline assets into your `otls`
+The batch build also copies the four pipeline assets into your `otls`
 directory. The standalone writer is built in the project folder. Run
 `hython src/write_msh/build.py` to rebuild just that library. Houdini stamps
 each build, so rebuilding the same source can change the `.hdanc` bytes.

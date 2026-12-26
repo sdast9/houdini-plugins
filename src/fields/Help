@@ -1,0 +1,56 @@
+= PolyFEM Fields & Flow 1.0 =
+
+#type: node
+#context: obj
+#internal: stevenabramowitch::dev::PolyFEMFields::1.0
+#tags: polyfem, fields, fluids, simulation, heat, electrostatics
+
+"""Solves scalar fields, incompressible flow and thermoelasticity on a 2D or 3D mesh and colors the result in Houdini."""
+
+== Quick start ==
+
+# Save your HIP file. Create __PolyFEM Fields & Flow__ at object level. Choose __Stokes Flow__ for a short channel example.
+# On __Main__, choose the fork's `PolyFEM_bin`. You can also set `POLYFEM_BIN` before creating the node.
+# Leave __Mesh Source__ on __Example — Automatic__. The square has a blue inlet, orange outlet and green no-slip walls. View it from the front.
+# Press __Check Setup__ and review the sideset counts. __Write Inputs__ lets you inspect the files without solving.
+# Press __Run Background__. When __Run Status__ shows completion, press __Open Results__. The centerline speed should be 1 and the walls should be stationary.
+# In __Results__, switch __Color Field__ to pressure. With unit viscosity the pressure falls from 8 on the left to 0 on the right. __Show Boundaries__ returns to the setup view.
+
+== Simulation ==
+
+* __Laplace / Poisson__ solves `Δu = RHS`. Set both end values to 0 and the right-hand side to 1 to see a negative interior.
+* __Diffusion__ solves `du/dt = D Δu − RHS`. Enter the diffusivity, initial field, end time and step count.
+* __Electrostatics__ solves `div(ε grad φ) = RHS`. Enable __Export Gradients__ to view `electric_field = −grad φ`.
+* __Helmholtz__ uses a real wave number. Resolve the wavelength with the mesh and avoid resonance.
+* __Biharmonic__ uses a mixed formulation with a primary and an auxiliary field. Prescribe the primary value over the entire boundary. A cutaway reveals the interior.
+* __Stokes Flow__ and __Navier–Stokes Flow__ use quadratic velocity and linear pressure. Choose a channel or simple shear on __Sidesets__. __Time__ enables transient flow. Steady Navier–Stokes uses a unit coefficient on convection. Changing __Density__ does not scale this term.
+* __Thermoelasticity__ solves temperature and displacement in a Neo-Hookean solid. Give the solid a support and a prescribed temperature. Turn on __Show Thermal Displacement__ to see expansion.
+
+== Mesh and sidesets ==
+
+Choose a Gmsh file or a cooked SOP for your own domain. Use one linear cell family and one uniform material. Planar meshes use triangles or quads in XY at Z = 0. Volumes use tetrahedra or hexahedra. Bake any object transforms into the source SOP first. Choose consistent units for length, time, mass and temperature.
+
+__Edit as Sidesets__ copies the example into editable rows. Select by coordinate limit, Gmsh physical tag, SOP point group, box or individual boundary numbers. For interactive selection choose __Face / Edge Numbers__, press __Pick Faces / Edges__, select boundary primitives and press Enter. Repick after changing connectivity. The wide 2D edge guides are for picking only.
+
+Each facet may belong to one active row. Put __Remaining Boundary__ last. Gray marks unassigned facets with natural boundary data. For flow, explicitly choose __No-Slip Wall__ for solid walls. Check shared corners for incompatible prescribed values and provide compatible inlet and outlet data.
+
+== Formulas and time ==
+
+Use numbers or expressions such as `4*y*(1-y)` and `sin(pi*t)`. Coordinates are mesh-local. Use `t` during transient runs and `^` for powers. Set Z components to 0 in 2D. Initial data may depend on position only. Use __Time__ for step count and integrator. Step 0 is the initial state.
+
+== Results and files ==
+
+__Open Results__ shows the saved simulation. Use __Last Step__, __Choose Step__ or __Houdini Playbar__ and set a fixed color range to compare frames. Blue means low and orange means high. The reported range includes the full domain. The 3D cutaway keeps whole cells. The geometry spreadsheet exposes `field_value`, raw point data and the step, time and extrema on the detail.
+
+__Show Vector Arrows__ overlays the selected vector. With a scalar field it uses velocity for flow, displacement for a heated solid, the electric field or the scalar gradient. Arrows rescale per frame. Use the `FIELD_RESULTS` SOP for the result surface without arrows.
+
+__Export Step CSV__ writes all samples of the selected step to `exports/`. The file includes original coordinates and raw fields, including points hidden by a cut. Coincident samples remain separate.
+
+__Read PVD__ opens a separate reader for more tools. For a steady solve either button creates a one-frame `fields.pvd` beside the solver files. Keep each run's `input` and `output` directories together. A repeat run automatically uses a numbered directory. Point __Working Directory__ at an earlier run to reopen it.
+
+If a run fails, use __Show Log__ or __Open Log__. Review the mesh, sidesets, units, initial state and expressions before increasing resolution. A completed solve alone does not establish mesh convergence or physical accuracy.
+
+== More ==
+
+* [Worked examples and controls (docs/fields.md)|https://github.com/sdast9/houdini-plugins/blob/main/docs/fields.md]
+* [PolyFEM and Read PVD guide|https://github.com/sdast9/houdini-plugins/blob/main/docs/hdas.md]

@@ -39,8 +39,9 @@ matrix3 rebuild_symmetric(vector fvals; matrix3 vecs) {
     return vecs * diag * transpose(vecs);
 }
 
-if (haspointattrib(0, "solution_mag") && haspointattrib(0, "solution")) {
-    vector sol = point(0, "solution", @ptnum);
+if (haspointattrib(0, "solution_mag")) {
+    string field = pointattribsize(0, "solution") == 3 ? "solution" : "displacement";
+    vector sol = point(0, field, @ptnum);
     setpointattrib(0, "solution_mag", @ptnum, length(sol));
 }
 

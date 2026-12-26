@@ -716,6 +716,15 @@ class ReaderTests(ScratchTest):
 
 
 class BuildTests(ScratchTest):
+    PIPELINE = (build_all.msh_build, build_all.polyfem_build,
+                build_all.readpvd_build, build_all.fields_build)
+    INSTALL_COUNT = len(PIPELINE)
+    BUILD_COUNT = INSTALL_COUNT + 1  # writeMSH stays project-local
+
+    def test_pipeline_membership(self):
+        self.assertEqual(build_all.PIPELINE_BUILDERS, self.PIPELINE)
+        self.assertNotIn(build_all.write_msh_build, self.PIPELINE)
+
     def setUp(self):
         super().setUp()
         self.children = {n.sessionId() for n in hou.node("/obj").children()}
@@ -867,9 +876,8 @@ class BuildTests(ScratchTest):
             home.mkdir()
             if have_otls:
                 otls.mkdir()
-            pipeline_count = len(build_all.PIPELINE_BUILDERS)
-            for target, mode, count in ((out, 0o644, pipeline_count + 1),
-                                        (otls, 0o664, pipeline_count)):
+            for target, mode, count in ((out, 0o644, self.BUILD_COUNT),
+                                        (otls, 0o664, self.INSTALL_COUNT)):
                 if target.exists():
                     for i in range(count):
                         asset = target / f"asset{i}.hdanc"
@@ -911,7 +919,7 @@ class BuildTests(ScratchTest):
         self.verify_cleanup()
 
     def test_builder_failures_leave_both_destinations_unchanged(self):
-        for failed in (1, 2, 3):
+        for failed in range(self.BUILD_COUNT):
             with self.subTest(builder=failed + 1), self.mocked_batch(fail_builder=failed) as batch:
                 out, otls, calls = batch
                 before = (self.snapshot(out), self.snapshot(otls))
@@ -927,11 +935,11 @@ class BuildTests(ScratchTest):
             with (patch.object(hou, "houdiniPath", return_value=(str(scan_path),)),
                   patch.object(tempfile, "gettempdir", return_value=str(scan_path))):
                 self.assertEqual(build_all.main(), 0)
-            self.check_batch_cleanup(calls, 4)
+            self.check_batch_cleanup(calls, self.BUILD_COUNT)
 
     def test_batch_stages_every_replacement_and_preserves_modes(self):
         with self.mocked_batch() as (out, otls, calls):
-            outputs = ((out, 4), (otls, 3))
+            outputs = ((out, self.BUILD_COUNT), (otls, self.INSTALL_COUNT))
             for target, _ in outputs:
                 (target / "asset2.hdanc").unlink()
             replace = os.replace
@@ -939,7 +947,7 @@ class BuildTests(ScratchTest):
 
             def check_replace(source, destination):
                 path = Path(destination)
-                self.assertEqual(len(calls), 4)
+                self.assertEqual(len(calls), self.BUILD_COUNT)
                 if not replacements:
                     for target, count in outputs:
                         self.assertEqual(len(list(target.glob(".*/*.new"))), count)
@@ -957,17 +965,18 @@ class BuildTests(ScratchTest):
             self.assertEqual(replacements, [target / f"asset{i}.hdanc"
                                             for target, count in outputs for i in range(count)])
             for target, existing_mode in ((out, 0o644), (otls, 0o664)):
-                count = 4 if target == out else 3
+                count = self.BUILD_COUNT if target == out else self.INSTALL_COUNT
                 after = self.snapshot(target)
                 self.assertEqual(sorted(after), [*(f"asset{i}.hdanc" for i in range(count)), "unrelated.txt"])
                 for i in range(count):
                     self.assertEqual(after[f"asset{i}.hdanc"],
                                      (f"new {i}".encode(), 0o640 if i == 2 else existing_mode))
-            self.check_batch_cleanup(calls, 4)
+            self.check_batch_cleanup(calls, self.BUILD_COUNT)
 
     def test_rename_failures_roll_back_outputs_and_installs(self):
         for install in (False, True):
-            for index in (1, 2):
+            count = self.INSTALL_COUNT if install else self.BUILD_COUNT
+            for index in range(count):
                 with self.subTest(install=install, rename=index + 1), self.mocked_batch() as batch:
                     out, otls, calls = batch
                     target = otls if install else out
@@ -979,9 +988,13 @@ class BuildTests(ScratchTest):
 
                     def interrupted_replace(source, destination):
                         if Path(destination) == failure_path and Path(source).suffix == ".new":
-                            self.assertEqual((target / "asset0.hdanc").read_bytes(), b"new 0")
+                            for prior in range(index):
+                                self.assertEqual((target / f"asset{prior}.hdanc").read_bytes(),
+                                                 f"new {prior}".encode())
                             if install:
-                                self.assertEqual((out / "asset2.hdanc").read_bytes(), b"new 2")
+                                for i in range(self.BUILD_COUNT):
+                                    self.assertEqual((out / f"asset{i}.hdanc").read_bytes(),
+                                                     f"new {i}".encode())
                             raise OSError("rename interrupted")
                         replace(source, destination)
 
@@ -989,7 +1002,7 @@ class BuildTests(ScratchTest):
                         with self.assertRaisesRegex(OSError, "rename interrupted"):
                             build_all.main()
                     self.assertEqual((self.snapshot(out), self.snapshot(otls)), before)
-                    self.check_batch_cleanup(calls, 4)
+                    self.check_batch_cleanup(calls, self.BUILD_COUNT)
 
     def test_copy_failure_leaves_both_destinations_unchanged(self):
         with self.mocked_batch() as (out, otls, calls):
@@ -1009,7 +1022,7 @@ class BuildTests(ScratchTest):
                     build_all.main()
                 replace.assert_not_called()
             self.assertEqual((self.snapshot(out), self.snapshot(otls)), before)
-            self.check_batch_cleanup(calls, 4)
+            self.check_batch_cleanup(calls, self.BUILD_COUNT)
 
     def test_build_all_absent_otls_can_be_required(self):
         for required, code, line in (("0", 0, "WARNING"), ("1", 1, "ERROR")):
@@ -1024,19 +1037,21 @@ class BuildTests(ScratchTest):
                 if required == "1":
                     self.assertEqual(self.snapshot(out), before)
                 else:
-                    self.assertEqual((out / "asset3.hdanc").read_bytes(), b"new 3")
-                self.check_batch_cleanup(calls, 4)
+                    for i in range(self.BUILD_COUNT):
+                        self.assertEqual((out / f"asset{i}.hdanc").read_bytes(), f"new {i}".encode())
+                self.check_batch_cleanup(calls, self.BUILD_COUNT)
 
     def test_build_all_creates_default_otls_under_existing_houdini_home(self):
         with self.mocked_batch(have_otls=False, default_otls=True) as (out, otls, calls):
             with patch.dict(os.environ, POLYFEM_REQUIRE_INSTALL="1"):
                 self.assertEqual(build_all.main(), 0)
-            for i in range(3):
+            for i in range(self.INSTALL_COUNT):
                 self.assertEqual((otls / f"asset{i}.hdanc").read_bytes(),
                                  (out / f"asset{i}.hdanc").read_bytes())
-            self.assertTrue((out / "asset3.hdanc").is_file())
-            self.assertFalse((otls / "asset3.hdanc").exists())
-            self.check_batch_cleanup(calls, 4)
+            writer = f"asset{self.INSTALL_COUNT}.hdanc"
+            self.assertTrue((out / writer).is_file())
+            self.assertFalse((otls / writer).exists())
+            self.check_batch_cleanup(calls, self.BUILD_COUNT)
 
 
 if __name__ == "__main__":

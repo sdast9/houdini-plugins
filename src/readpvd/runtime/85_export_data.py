@@ -60,6 +60,8 @@ def _quantity_header(quantity, components):
     if quantity["label"]:
         return quantity["label"]
     field, token = quantity["field"], quantity["value"]
+    if field == "solution" and components == 1:
+        return "scalar solution"
     name = _HEADER_NAMES.get(field[:-4] if field.endswith("_avg") else field)
     if _is_fiber_quantity(field):
         kind, family = field.split(":", 1)
@@ -430,7 +432,7 @@ def export_data(node, progress=None):
     # ---- columns --------------------------------------------------------
     header_units = {}
     for q in quantities:
-        dimension = quantity_dimension(q["field"])
+        dimension = quantity_dimension(q["field"], components[q["index"]])
         if q["value"] == "determinant" and components[q["index"]] == 9:
             # det(T) scales as the cube of a 3x3 tensor's unit.
             if dimension == "stress":

@@ -31,7 +31,7 @@ VTK_CELLS = {
     10: ("tet", 4), 24: ("tet", 4), 71: ("tet", 4),
     12: ("hex", 8), 25: ("hex", 8), 29: ("hex", 8), 72: ("hex", 8),
     21: ("line", 2), 68: ("line", 2), 22: ("tri", 3), 69: ("tri", 3),
-    23: ("quad", 4), 70: ("quad", 4), 1: ("point", 1),
+    23: ("quad", 4), 28: ("quad", 4), 70: ("quad", 4), 1: ("point", 1),
 }
 
 # Higher-order Lagrange tet subdivision tables: each row indexes the element's
@@ -39,6 +39,8 @@ VTK_CELLS = {
 # to build one P1 sub-tet with positive VTK orientation (same
 # convention as a P1 tet [0, 1, 2, 3], so BUILD_PRIMS_VEX's [1, 2, 3, 0]
 # produces positive Houdini tetrahedra for P1 through P4 alike).
+TRI6_SUBDIV = np.array([(0, 3, 5), (3, 1, 4), (5, 4, 2), (3, 4, 5)])
+QUAD9_SUBDIV = np.array([(0, 4, 8, 7), (4, 1, 5, 8), (8, 5, 2, 6), (7, 8, 6, 3)])
 TET10_SUBDIV = np.array([          # P2 (10 nodes) -> 8 sub-tets
     [0, 4, 6, 7], [4, 1, 5, 8], [5, 6, 9, 2], [8, 7, 3, 9],
     [6, 5, 9, 8], [7, 6, 9, 8], [8, 6, 4, 7], [8, 6, 5, 4]], dtype=np.int64)
@@ -577,7 +579,13 @@ def _mesh_from_arrays(points, connectivity, offsets, types, point_data,
                 c_starts = starts[mask]
                 conn = connectivity[
                     c_starts[:, None] + np.arange(n_nodes)[None, :]]
-            if family == "tet":
+            # Quadratic planar results (e.g. Taylor-Hood velocity) need
+            # their edge nodes for display, just like high-order volumes.
+            if family == "tri" and n_nodes == 6:
+                subdiv = TRI6_SUBDIV
+            elif family == "quad" and n_nodes == 9:
+                subdiv = QUAD9_SUBDIV
+            elif family == "tet":
                 subdiv = (TET10_SUBDIV if n_nodes == 10 else
                           TET20_SUBDIV if n_nodes == 20 else
                           TET35_SUBDIV if n_nodes == 35 else None)
@@ -588,7 +596,7 @@ def _mesh_from_arrays(points, connectivity, offsets, types, point_data,
             else:
                 subdiv = None
             if subdiv is not None:
-                # vectorized higher-order tet/hex -> P1 sub-elements
+                # vectorized higher-order cells -> linear sub-elements
                 conn = conn[:, subdiv].reshape(-1, n_corners)
                 source_indices = np.repeat(source_indices, len(subdiv))
             elif family == "tet" and n_nodes > 4:

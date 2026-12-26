@@ -9,8 +9,14 @@ old definitions; installed-library state should be checked in Houdini.
 | --- | --- | --- |
 | `MSH_Reader::3.0` (SOP) | `sop_MSH_Reader.3.0.hdanc` | 2.2 |
 | `stevenabramowitch::dev::PolyFEM::2.0` (Object) | `object_stevenabramowitch.dev.PolyFEM.2.0.hdanc` | 1.2 |
+| `stevenabramowitch::dev::PolyFEMFields::1.0` (Object) | `object_stevenabramowitch.dev.PolyFEMFields.1.0.hdanc` | New companion |
 | `readPVD::1.0` (Object) | `object_readPVD.1.0.hdanc` | readPVD_higher_order 0.26 |
 | `writeMSH::2` (SOP) | `sop_writeMSH.2.hdanc` | earlier standalone writeMSH |
+
+[**PolyFEM Fields & Flow**](fields.md) runs Laplace / Poisson, diffusion,
+electrostatics, Helmholtz, biharmonic, Stokes, Navier–Stokes and thermoelastic
+problems. Create it at object level and try the built-in channel or cube.
+The node displays its own results and can open them in Read PVD.
 
 Design notes: [SPEC_per_element_materials.md](per-element-materials.md) —
 fiber models, composites, and per-element material data. **Implemented**
@@ -37,7 +43,7 @@ tags to positive integers when needed, and also accepts hexahedra.
 
 Run `hython src/write_msh/build.py` from this directory to rebuild just the
 project writer. The batch build also refreshes this project copy. Its user
-`otls/` install step covers the three simulation pipeline assets.
+`otls/` install step covers the four simulation pipeline assets.
 
 ## Inspect a mesh or run
 

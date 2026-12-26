@@ -207,8 +207,10 @@ def _display_name(name):
     return _DISPLAY_NAMES.get(name, name)
 
 
-def _field_label(name):
+def _field_label(name, components=None):
     """Human label for a field: curated label, else its original vtu name."""
+    if name == "solution" and components == 1:
+        return "Scalar Solution"
     if name in FIELD_LABELS:
         return FIELD_LABELS[name]
     display = _display_name(name)
