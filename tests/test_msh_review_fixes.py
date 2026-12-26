@@ -717,7 +717,7 @@ class ReaderTests(ScratchTest):
 
 class BuildTests(ScratchTest):
     PIPELINE = (build_all.msh_build, build_all.polyfem_build,
-                build_all.readpvd_build, build_all.fields_build)
+                build_all.readpvd_build, build_all.fields_build, build_all.inverse_build)
     INSTALL_COUNT = len(PIPELINE)
     BUILD_COUNT = INSTALL_COUNT + 1  # writeMSH stays project-local
 

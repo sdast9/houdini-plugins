@@ -1,0 +1,1875 @@
+{
+  "grip": {
+    "note": "Fit stiffness from travel under a 5 N pull. The second test predicts the force for a prescribed 0.08 mm travel. Expect E near 100 MPa and an 8 N prediction.",
+    "mesh": "cube",
+    "materials": [
+      {
+        "name": "tissue",
+        "law": "linear",
+        "E": 60.0,
+        "nu": 0.0
+      }
+    ],
+    "cases": [
+      {
+        "name": "pull",
+        "kind": "force",
+        "region": "xmax",
+        "value": 5.0
+      },
+      {
+        "name": "grip",
+        "kind": "displacement",
+        "region": "xmax",
+        "value": 0.08,
+        "role": "check"
+      }
+    ],
+    "channels": [
+      {
+        "name": "travel",
+        "case": "pull",
+        "kind": "displacement",
+        "component": "x",
+        "region": "xmax",
+        "value": 0.05,
+        "sigma": 0.001
+      },
+      {
+        "name": "force",
+        "case": "grip",
+        "kind": "force",
+        "component": "x",
+        "region": "xmax",
+        "value": 8.0,
+        "sigma": 0.02
+      }
+    ],
+    "variables": [
+      {
+        "target": "tissue.E",
+        "min": 10.0,
+        "max": 300.0
+      }
+    ]
+  },
+  "ambiguity": {
+    "note": "This deliberately incomplete test fits both force and stiffness from one measured extension. Review the rank warning. Add a grip case and its measured reaction to separate them.",
+    "mesh": "cube",
+    "materials": [
+      {
+        "name": "tissue",
+        "law": "linear",
+        "E": 60.0,
+        "nu": 0.0
+      }
+    ],
+    "cases": [
+      {
+        "name": "pull",
+        "kind": "force",
+        "region": "xmax",
+        "value": 5.0
+      }
+    ],
+    "channels": [
+      {
+        "name": "travel",
+        "case": "pull",
+        "kind": "displacement",
+        "component": "x",
+        "region": "xmax",
+        "value": 0.05,
+        "sigma": 0.001
+      }
+    ],
+    "variables": [
+      {
+        "target": "tissue.E",
+        "min": 10.0,
+        "max": 300.0
+      },
+      {
+        "target": "pull.load",
+        "min": 1.0,
+        "max": 15.0
+      }
+    ]
+  },
+  "gauge": {
+    "note": "The measured pressure and compression constrain two unknowns. Fit the actual pressure and E, then check a second pressure without refitting. Positive pressure compresses the solid.",
+    "mesh": "cube",
+    "materials": [
+      {
+        "name": "tissue",
+        "law": "neo",
+        "E": 60.0,
+        "nu": 0.0
+      }
+    ],
+    "cases": [
+      {
+        "name": "compress",
+        "kind": "pressure",
+        "region": "xmax",
+        "value": 3.0
+      },
+      {
+        "name": "verify",
+        "kind": "pressure",
+        "region": "xmax",
+        "value": 8.0,
+        "role": "check"
+      }
+    ],
+    "channels": [
+      {
+        "name": "gauge",
+        "kind": "pressure",
+        "case": "compress",
+        "value": 5.0,
+        "sigma": 0.05,
+        "region": "xmax"
+      },
+      {
+        "name": "travel",
+        "kind": "displacement",
+        "component": "x",
+        "region": "xmax",
+        "rows": [
+          {
+            "case": "compress",
+            "value": -0.04875078027496067
+          },
+          {
+            "case": "verify",
+            "value": -0.07680510368124376
+          }
+        ],
+        "sigma": 0.0005
+      }
+    ],
+    "variables": [
+      {
+        "target": "tissue.E",
+        "min": 10.0,
+        "max": 300.0
+      },
+      {
+        "target": "compress.load",
+        "min": 1.0,
+        "max": 12.0
+      }
+    ]
+  },
+  "regions": {
+    "note": "Two bonded halves carry a common traction. End travel and regional strain separate their stiffnesses. Expect 100 and 200 MPa. The second load checks the end travel.",
+    "mesh": "cube",
+    "materials": [
+      {
+        "name": "tissue",
+        "law": "linear",
+        "E": 60.0,
+        "nu": 0.0
+      },
+      {
+        "name": "pad",
+        "law": "linear",
+        "E": 140.0,
+        "nu": 0.0,
+        "region": "box:tip"
+      }
+    ],
+    "cases": [
+      {
+        "name": "pull",
+        "kind": "force",
+        "region": "xmax",
+        "value": 5.0
+      },
+      {
+        "name": "verify",
+        "kind": "force",
+        "region": "xmax",
+        "value": 8.0,
+        "role": "check"
+      }
+    ],
+    "channels": [
+      {
+        "name": "end",
+        "kind": "displacement",
+        "region": "xmax",
+        "component": "x",
+        "sigma": 0.0005,
+        "rows": [
+          {
+            "case": "pull",
+            "value": 0.0375
+          },
+          {
+            "case": "verify",
+            "value": 0.06
+          }
+        ]
+      },
+      {
+        "name": "strain",
+        "case": "pull",
+        "kind": "small",
+        "region": "box:tip",
+        "component": "xx",
+        "unit": "%",
+        "sigma": 0.1,
+        "value": 2.5
+      }
+    ],
+    "variables": [
+      {
+        "target": "tissue.E",
+        "min": 10.0,
+        "max": 300.0
+      },
+      {
+        "target": "pad.E",
+        "min": 50.0,
+        "max": 350.0
+      }
+    ],
+    "regions": [
+      {
+        "name": "tip",
+        "rmin": [
+          0.5,
+          0,
+          0
+        ],
+        "rmax": [
+          1,
+          1,
+          1
+        ]
+      }
+    ]
+  },
+  "camera": {
+    "note": "The rotated camera sees only in-plane motion. U points along Y, V along −X at 0.01 mm per pixel. Fit E from 2D tracking and check a grip-force measurement.",
+    "mesh": "cube",
+    "materials": [
+      {
+        "name": "tissue",
+        "law": "linear",
+        "E": 60.0,
+        "nu": 0.0
+      }
+    ],
+    "cases": [
+      {
+        "name": "pull",
+        "kind": "force",
+        "region": "xmax",
+        "value": 5.0
+      },
+      {
+        "name": "grip",
+        "kind": "displacement",
+        "region": "xmax",
+        "value": 0.08,
+        "role": "check"
+      }
+    ],
+    "channels": [
+      {
+        "name": "tracks",
+        "case": "pull",
+        "kind": "image_green",
+        "frame": "camera",
+        "region": "all",
+        "sigma": 0.001,
+        "rows": [
+          {
+            "i": 15,
+            "j": 15,
+            "dv": -4.25,
+            "du": 0,
+            "unit_du": "px",
+            "unit_dv": "px",
+            "sigma_du": 0.05,
+            "sigma_dv": 0.05,
+            "euu": 0,
+            "evv": 0.05125,
+            "euv": 0
+          },
+          {
+            "i": 15,
+            "j": 45,
+            "dv": -2.75,
+            "du": 0,
+            "unit_du": "px",
+            "unit_dv": "px",
+            "sigma_du": 0.05,
+            "sigma_dv": 0.05,
+            "euu": 0,
+            "evv": 0.05125,
+            "euv": 0
+          },
+          {
+            "i": 15,
+            "j": 75,
+            "dv": -1.25,
+            "du": 0,
+            "unit_du": "px",
+            "unit_dv": "px",
+            "sigma_du": 0.05,
+            "sigma_dv": 0.05,
+            "euu": 0,
+            "evv": 0.05125,
+            "euv": 0
+          },
+          {
+            "i": 45,
+            "j": 15,
+            "dv": -4.25,
+            "du": 0,
+            "unit_du": "px",
+            "unit_dv": "px",
+            "sigma_du": 0.05,
+            "sigma_dv": 0.05,
+            "euu": 0,
+            "evv": 0.05125,
+            "euv": 0
+          },
+          {
+            "i": 45,
+            "j": 45,
+            "dv": -2.75,
+            "du": 0,
+            "unit_du": "px",
+            "unit_dv": "px",
+            "sigma_du": 0.05,
+            "sigma_dv": 0.05,
+            "euu": 0,
+            "evv": 0.05125,
+            "euv": 0
+          },
+          {
+            "i": 45,
+            "j": 75,
+            "dv": -1.25,
+            "du": 0,
+            "unit_du": "px",
+            "unit_dv": "px",
+            "sigma_du": 0.05,
+            "sigma_dv": 0.05,
+            "euu": 0,
+            "evv": 0.05125,
+            "euv": 0
+          },
+          {
+            "i": 75,
+            "j": 15,
+            "dv": -4.25,
+            "du": 0,
+            "unit_du": "px",
+            "unit_dv": "px",
+            "sigma_du": 0.05,
+            "sigma_dv": 0.05,
+            "euu": 0,
+            "evv": 0.05125,
+            "euv": 0
+          },
+          {
+            "i": 75,
+            "j": 45,
+            "dv": -2.75,
+            "du": 0,
+            "unit_du": "px",
+            "unit_dv": "px",
+            "sigma_du": 0.05,
+            "sigma_dv": 0.05,
+            "euu": 0,
+            "evv": 0.05125,
+            "euv": 0
+          },
+          {
+            "i": 75,
+            "j": 75,
+            "dv": -1.25,
+            "du": 0,
+            "unit_du": "px",
+            "unit_dv": "px",
+            "sigma_du": 0.05,
+            "sigma_dv": 0.05,
+            "euu": 0,
+            "evv": 0.05125,
+            "euv": 0
+          }
+        ]
+      },
+      {
+        "name": "force",
+        "case": "grip",
+        "kind": "force",
+        "component": "x",
+        "region": "xmax",
+        "value": 8.0,
+        "sigma": 0.02
+      }
+    ],
+    "variables": [
+      {
+        "target": "tissue.E",
+        "min": 10.0,
+        "max": 300.0
+      }
+    ],
+    "frames": [
+      {
+        "name": "camera",
+        "origin": [
+          1.0,
+          0.0,
+          0.5
+        ],
+        "u": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "v": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "spacing": [
+          0.01,
+          0.01,
+          1.0
+        ]
+      }
+    ]
+  },
+  "tube": {
+    "note": "Synthetic pressure tests with diameter, axial reaction and outer hoop strain. Expect fibers near ±35° and k₁ near 60 kPa. The mesh check illustrates uncertainty from a coarse wall.",
+    "mesh": "tube",
+    "materials": [
+      {
+        "name": "wall",
+        "law": "hgo",
+        "pair": true,
+        "orientation": "cylinder",
+        "E": 100.0,
+        "nu": 0.35,
+        "k1": 25.0,
+        "k2": 3.0,
+        "angle": 20.0,
+        "kappa": 0.08
+      }
+    ],
+    "cases": [
+      {
+        "name": "inflate",
+        "kind": "pressure",
+        "value": 2.0,
+        "region": "tag:10",
+        "support": "zmin",
+        "extra": [
+          {
+            "region": "zmax",
+            "kind": "displacement",
+            "lock": "z",
+            "value": 0.0,
+            "direction": [
+              0,
+              0,
+              1
+            ]
+          }
+        ],
+        "role": "fit"
+      },
+      {
+        "name": "extend",
+        "kind": "pressure",
+        "value": 1.0,
+        "region": "tag:10",
+        "support": "zmin",
+        "extra": [
+          {
+            "region": "zmax",
+            "kind": "displacement",
+            "lock": "z",
+            "value": 0.8,
+            "direction": [
+              0,
+              0,
+              1
+            ]
+          }
+        ],
+        "role": "fit"
+      },
+      {
+        "name": "predict",
+        "kind": "pressure",
+        "value": 3.0,
+        "region": "tag:10",
+        "support": "zmin",
+        "extra": [
+          {
+            "region": "zmax",
+            "kind": "displacement",
+            "lock": "z",
+            "value": 0.4,
+            "direction": [
+              0,
+              0,
+              1
+            ]
+          }
+        ],
+        "role": "check"
+      }
+    ],
+    "channels": [
+      {
+        "name": "distance",
+        "rows": [
+          {
+            "case": "inflate",
+            "kind": "distance",
+            "value": 8.31929951399946,
+            "x": -4.0,
+            "y": 0.0,
+            "z": 6.0,
+            "x2": 4.0,
+            "y2": 0.0,
+            "z2": 6.0,
+            "sigma": 0.008
+          },
+          {
+            "case": "extend",
+            "kind": "distance",
+            "value": 7.994440864775357,
+            "x": -4.0,
+            "y": 0.0,
+            "z": 6.0,
+            "x2": 4.0,
+            "y2": 0.0,
+            "z2": 6.0,
+            "sigma": 0.008
+          },
+          {
+            "case": "predict",
+            "kind": "distance",
+            "value": 8.427129260612485,
+            "x": -4.0,
+            "y": 0.0,
+            "z": 6.0,
+            "x2": 4.0,
+            "y2": 0.0,
+            "z2": 6.0,
+            "sigma": 0.008
+          }
+        ],
+        "sigma": 0.008,
+        "case": "inflate",
+        "region": "all",
+        "kind": "distance"
+      },
+      {
+        "name": "force",
+        "rows": [
+          {
+            "case": "inflate",
+            "kind": "force",
+            "value": 0.05068105924616392,
+            "region": "zmax",
+            "component": "z",
+            "sigma": 0.0008
+          },
+          {
+            "case": "extend",
+            "kind": "force",
+            "value": 0.22142979366950044,
+            "region": "zmax",
+            "component": "z",
+            "sigma": 0.0008
+          },
+          {
+            "case": "predict",
+            "kind": "force",
+            "value": 0.18273262515585476,
+            "region": "zmax",
+            "component": "z",
+            "sigma": 0.0008
+          }
+        ],
+        "sigma": 0.0008,
+        "case": "inflate",
+        "region": "zmax",
+        "kind": "force",
+        "component": "z"
+      },
+      {
+        "name": "green",
+        "rows": [
+          {
+            "case": "inflate",
+            "kind": "green",
+            "value": 0.024855008197450398,
+            "region": "tag:20",
+            "component": "tt",
+            "sigma": 0.0007
+          },
+          {
+            "case": "extend",
+            "kind": "green",
+            "value": -0.004394801523108919,
+            "region": "tag:20",
+            "component": "tt",
+            "sigma": 0.0007
+          },
+          {
+            "case": "predict",
+            "kind": "green",
+            "value": 0.03108429008192852,
+            "region": "tag:20",
+            "component": "tt",
+            "sigma": 0.0007
+          }
+        ],
+        "sigma": 0.0007,
+        "case": "inflate",
+        "region": "tag:20",
+        "kind": "green",
+        "component": "tt"
+      }
+    ],
+    "variables": [
+      {
+        "target": "wall.angle",
+        "min": 5.0,
+        "max": 75.0,
+        "scale": "linear"
+      },
+      {
+        "target": "wall.k1",
+        "min": 10.0,
+        "max": 200.0
+      }
+    ],
+    "units": {
+      "length": "mm",
+      "stress": "kPa",
+      "force": "N"
+    },
+    "size": 10.0,
+    "refine": "tube"
+  },
+  "tracking": {
+    "note": "Nine 3D markers under two pulls. Recover ±34° and k₁ near 42 kPa, then predict an oblique load. These noisy measurements use the same coarse mesh as the fit.",
+    "mesh": "cube",
+    "materials": [
+      {
+        "name": "fiber",
+        "law": "hgo",
+        "pair": true,
+        "E": 100.0,
+        "nu": 0.3,
+        "k1": 25.0,
+        "k2": 3.0,
+        "angle": 20.0
+      }
+    ],
+    "cases": [
+      {
+        "name": "tension",
+        "kind": "traction",
+        "region": "xmax",
+        "value": 6.0,
+        "direction": [
+          6.0,
+          0.0,
+          0.0
+        ],
+        "role": "fit"
+      },
+      {
+        "name": "shear",
+        "kind": "traction",
+        "region": "xmax",
+        "value": 4.6097722286464435,
+        "direction": [
+          3.0,
+          3.5,
+          0.0
+        ],
+        "role": "fit"
+      },
+      {
+        "name": "oblique",
+        "kind": "traction",
+        "region": "xmax",
+        "value": 5.5901699437494745,
+        "direction": [
+          5.0,
+          -2.0,
+          1.5
+        ],
+        "role": "check"
+      }
+    ],
+    "channels": [
+      {
+        "name": "Track",
+        "rows": [
+          {
+            "case": "tension",
+            "ux": 0.3925262972924733,
+            "uy": 0.09638347491756766,
+            "uz": -0.006788719621444387,
+            "x": 10.0,
+            "y": 0.0,
+            "z": 0.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "tension",
+            "ux": 0.39755527683513675,
+            "uy": 0.10528101192956991,
+            "uz": 0.0038330316862072414,
+            "x": 10.0,
+            "y": 0.0,
+            "z": 5.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "tension",
+            "ux": 0.40280747496617353,
+            "uy": 0.11584774888856209,
+            "uz": 0.015317462410828828,
+            "x": 10.0,
+            "y": 0.0,
+            "z": 10.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "tension",
+            "ux": 0.3636300205298637,
+            "uy": 0.02368169413155823,
+            "uz": -0.009076302097296339,
+            "x": 10.0,
+            "y": 5.0,
+            "z": 0.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "tension",
+            "ux": 0.36569805751704026,
+            "uy": 0.027491325637979853,
+            "uz": -0.0010338764876773924,
+            "x": 10.0,
+            "y": 5.0,
+            "z": 5.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "tension",
+            "ux": 0.3660012277509172,
+            "uy": 0.03928573759255132,
+            "uz": 0.0069299320354067155,
+            "x": 10.0,
+            "y": 5.0,
+            "z": 10.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "tension",
+            "ux": 0.3524239559449143,
+            "uy": -0.04942652808867052,
+            "uz": -0.009957346166565536,
+            "x": 10.0,
+            "y": 10.0,
+            "z": 0.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "tension",
+            "ux": 0.35112616365659427,
+            "uy": -0.04339629753382681,
+            "uz": -0.006488505927231346,
+            "x": 10.0,
+            "y": 10.0,
+            "z": 5.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "tension",
+            "ux": 0.3492064153681083,
+            "uy": -0.03727835122106006,
+            "uz": -0.0001123193315872333,
+            "x": 10.0,
+            "y": 10.0,
+            "z": 10.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "shear",
+            "ux": 0.4440449629342378,
+            "uy": 1.0601789663197632,
+            "uz": -0.13340213130840975,
+            "x": 10.0,
+            "y": 0.0,
+            "z": 0.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "shear",
+            "ux": 0.5347239005539522,
+            "uy": 1.048905890507101,
+            "uz": -0.10134779589620208,
+            "x": 10.0,
+            "y": 0.0,
+            "z": 5.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "shear",
+            "ux": 0.6225538650057425,
+            "uy": 1.0266887202363426,
+            "uz": -0.06532952813032736,
+            "x": 10.0,
+            "y": 0.0,
+            "z": 10.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "shear",
+            "ux": 0.04741944179064482,
+            "uy": 0.940997235559427,
+            "uz": -0.11507328021859274,
+            "x": 10.0,
+            "y": 5.0,
+            "z": 0.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "shear",
+            "ux": 0.10083468045665188,
+            "uy": 0.9163491214674981,
+            "uz": -0.07286067536674608,
+            "x": 10.0,
+            "y": 5.0,
+            "z": 5.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "shear",
+            "ux": 0.16133977405828984,
+            "uy": 0.8822240206734796,
+            "uz": -0.031113511077779377,
+            "x": 10.0,
+            "y": 5.0,
+            "z": 10.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "shear",
+            "ux": -0.3332197064513765,
+            "uy": 0.8618582131331334,
+            "uz": -0.09186146276039972,
+            "x": 10.0,
+            "y": 10.0,
+            "z": 0.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "shear",
+            "ux": -0.2789214828258635,
+            "uy": 0.8381800009854915,
+            "uz": -0.04167219696402058,
+            "x": 10.0,
+            "y": 10.0,
+            "z": 5.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "shear",
+            "ux": -0.22735397768875712,
+            "uy": 0.7975013520819897,
+            "uz": 0.007252439166711132,
+            "x": 10.0,
+            "y": 10.0,
+            "z": 10.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "oblique",
+            "ux": 0.26178137603316287,
+            "uy": -0.3940650982267293,
+            "uz": 0.5760020196215034,
+            "x": 10.0,
+            "y": 0.0,
+            "z": 0.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "oblique",
+            "ux": 0.10802253459974764,
+            "uy": -0.37533169238429664,
+            "uz": 0.5647058501848043,
+            "x": 10.0,
+            "y": 0.0,
+            "z": 5.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "oblique",
+            "ux": -0.07070756038992343,
+            "uy": -0.3680719964236472,
+            "uz": 0.5491212893094168,
+            "x": 10.0,
+            "y": 0.0,
+            "z": 10.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "oblique",
+            "ux": 0.438116530774586,
+            "uy": -0.43180359452425066,
+            "uz": 0.5642765963060477,
+            "x": 10.0,
+            "y": 5.0,
+            "z": 0.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "oblique",
+            "ux": 0.27867387705322244,
+            "uy": -0.40069756175434884,
+            "uz": 0.5561503396833416,
+            "x": 10.0,
+            "y": 5.0,
+            "z": 5.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "oblique",
+            "ux": 0.11241130545575116,
+            "uy": -0.38120670981181703,
+            "uz": 0.5472272752374785,
+            "x": 10.0,
+            "y": 5.0,
+            "z": 10.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "oblique",
+            "ux": 0.6408825510966096,
+            "uy": -0.4887856064849867,
+            "uz": 0.5431386255022899,
+            "x": 10.0,
+            "y": 10.0,
+            "z": 0.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "oblique",
+            "ux": 0.45886955404206015,
+            "uy": -0.44805470884156756,
+            "uz": 0.5377842915468989,
+            "x": 10.0,
+            "y": 10.0,
+            "z": 5.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "oblique",
+            "ux": 0.2925957145513749,
+            "uy": -0.41433434191910473,
+            "uz": 0.5329392901374082,
+            "x": 10.0,
+            "y": 10.0,
+            "z": 10.0,
+            "sigma": 0.002
+          }
+        ],
+        "sigma": 0.002,
+        "case": "tension",
+        "region": "all",
+        "kind": "displacement"
+      }
+    ],
+    "variables": [
+      {
+        "target": "fiber.angle",
+        "min": 5.0,
+        "max": 75.0
+      },
+      {
+        "target": "fiber.k1",
+        "min": 10.0,
+        "max": 160.0
+      }
+    ],
+    "units": {
+      "length": "mm",
+      "stress": "kPa",
+      "force": "N"
+    },
+    "size": 10.0,
+    "refine": "off"
+  },
+  "inclined": {
+    "note": "3D tracking of a dispersed fiber family. Fit both direction angles and stiffness, then check a third load. Expected 32° in-plane, 18° elevation and 72 kPa. Same-mesh synthetic data with added noise. Dispersion is fixed.",
+    "mesh": "cube",
+    "materials": [
+      {
+        "name": "fiber",
+        "law": "goh",
+        "pair": false,
+        "E": 100.0,
+        "nu": 0.3,
+        "k1": 40.0,
+        "k2": 3.0,
+        "angle": 20.0,
+        "kappa": 0.08,
+        "elevation": 0.0
+      }
+    ],
+    "cases": [
+      {
+        "name": "tension",
+        "kind": "traction",
+        "region": "xmax",
+        "value": 6.0,
+        "direction": [
+          6.0,
+          0.0,
+          0.0
+        ],
+        "role": "fit"
+      },
+      {
+        "name": "shear",
+        "kind": "traction",
+        "region": "xmax",
+        "value": 6.0,
+        "direction": [
+          0.45,
+          0.7,
+          0.55
+        ],
+        "role": "fit"
+      },
+      {
+        "name": "oblique",
+        "kind": "traction",
+        "region": "xmax",
+        "value": 5.0,
+        "direction": [
+          0.75,
+          -0.12,
+          -0.32
+        ],
+        "role": "check"
+      }
+    ],
+    "channels": [
+      {
+        "name": "Track",
+        "rows": [
+          {
+            "case": "tension",
+            "ux": 0.4833623868195902,
+            "uy": -0.08125324456178738,
+            "uz": -0.01886776698394283,
+            "x": 10.0,
+            "y": 0.0,
+            "z": 0.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "tension",
+            "ux": 0.46496515418418854,
+            "uy": -0.08994258695959095,
+            "uz": -0.09146686582212095,
+            "x": 10.0,
+            "y": 0.0,
+            "z": 5.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "tension",
+            "ux": 0.45430496731926123,
+            "uy": -0.10051280824233823,
+            "uz": -0.15978063944497223,
+            "x": 10.0,
+            "y": 0.0,
+            "z": 10.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "tension",
+            "ux": 0.44814119324030166,
+            "uy": -0.17646554691694563,
+            "uz": -0.03955450706200981,
+            "x": 10.0,
+            "y": 5.0,
+            "z": 0.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "tension",
+            "ux": 0.4171938405595263,
+            "uy": -0.191223893942226,
+            "uz": -0.11661746495924244,
+            "x": 10.0,
+            "y": 5.0,
+            "z": 5.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "tension",
+            "ux": 0.4076855184802468,
+            "uy": -0.19921607199954414,
+            "uz": -0.18882600071146804,
+            "x": 10.0,
+            "y": 5.0,
+            "z": 10.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "tension",
+            "ux": 0.42713163192583553,
+            "uy": -0.26662984595109135,
+            "uz": -0.05906354929933291,
+            "x": 10.0,
+            "y": 10.0,
+            "z": 0.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "tension",
+            "ux": 0.4017854983998778,
+            "uy": -0.28573897945389926,
+            "uz": -0.1343433310195479,
+            "x": 10.0,
+            "y": 10.0,
+            "z": 5.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "tension",
+            "ux": 0.3950201049431387,
+            "uy": -0.3012911091313243,
+            "uz": -0.21290493344149167,
+            "x": 10.0,
+            "y": 10.0,
+            "z": 10.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "shear",
+            "ux": 0.5995312057087027,
+            "uy": 1.1435111895730674,
+            "uz": 0.9255193236879764,
+            "x": 10.0,
+            "y": 0.0,
+            "z": 0.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "shear",
+            "ux": 0.4111285379577642,
+            "uy": 1.1390098471825045,
+            "uz": 0.8604793634582977,
+            "x": 10.0,
+            "y": 0.0,
+            "z": 5.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "shear",
+            "ux": 0.20586315470816408,
+            "uy": 1.1060161195036347,
+            "uz": 0.8055234957297809,
+            "x": 10.0,
+            "y": 0.0,
+            "z": 10.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "shear",
+            "ux": 0.23973568576994983,
+            "uy": 0.9864266598742377,
+            "uz": 0.8532157266437934,
+            "x": 10.0,
+            "y": 5.0,
+            "z": 0.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "shear",
+            "ux": -0.06541841662292178,
+            "uy": 0.965888986457766,
+            "uz": 0.7784475546543937,
+            "x": 10.0,
+            "y": 5.0,
+            "z": 5.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "shear",
+            "ux": -0.31307752635699604,
+            "uy": 0.9558163816549453,
+            "uz": 0.7439731513776918,
+            "x": 10.0,
+            "y": 5.0,
+            "z": 10.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "shear",
+            "ux": -0.09431699188513226,
+            "uy": 0.8720833654688573,
+            "uz": 0.7684161396305776,
+            "x": 10.0,
+            "y": 10.0,
+            "z": 0.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "shear",
+            "ux": -0.4242080185988517,
+            "uy": 0.8708584486998675,
+            "uz": 0.7132305448723172,
+            "x": 10.0,
+            "y": 10.0,
+            "z": 5.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "shear",
+            "ux": -0.6581726061926318,
+            "uy": 0.867276465175102,
+            "uz": 0.6985509727142559,
+            "x": 10.0,
+            "y": 10.0,
+            "z": 10.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "oblique",
+            "ux": 0.16466720512467958,
+            "uy": -0.19654795947459114,
+            "uz": -0.735886215585074,
+            "x": 10.0,
+            "y": 0.0,
+            "z": 0.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "oblique",
+            "ux": 0.3355261617345988,
+            "uy": -0.22359106538730167,
+            "uz": -0.7722519418016631,
+            "x": 10.0,
+            "y": 0.0,
+            "z": 5.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "oblique",
+            "ux": 0.5153963615427202,
+            "uy": -0.25375967695444546,
+            "uz": -0.8214641248570604,
+            "x": 10.0,
+            "y": 0.0,
+            "z": 10.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "oblique",
+            "ux": 0.1703325779205187,
+            "uy": -0.2512495385223783,
+            "uz": -0.7169753582251595,
+            "x": 10.0,
+            "y": 5.0,
+            "z": 0.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "oblique",
+            "ux": 0.3726186572616115,
+            "uy": -0.28653319325539073,
+            "uz": -0.756591292442252,
+            "x": 10.0,
+            "y": 5.0,
+            "z": 5.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "oblique",
+            "ux": 0.551116096712704,
+            "uy": -0.3306400633694917,
+            "uz": -0.8155356943961962,
+            "x": 10.0,
+            "y": 5.0,
+            "z": 10.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "oblique",
+            "ux": 0.18931724970881447,
+            "uy": -0.3049300507372448,
+            "uz": -0.6839892161435515,
+            "x": 10.0,
+            "y": 10.0,
+            "z": 0.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "oblique",
+            "ux": 0.4139840372143482,
+            "uy": -0.3542658533625307,
+            "uz": -0.7278721957247569,
+            "x": 10.0,
+            "y": 10.0,
+            "z": 5.0,
+            "sigma": 0.002
+          },
+          {
+            "case": "oblique",
+            "ux": 0.5835425159002341,
+            "uy": -0.4156799800424196,
+            "uz": -0.79187836646914,
+            "x": 10.0,
+            "y": 10.0,
+            "z": 10.0,
+            "sigma": 0.002
+          }
+        ],
+        "case": "tension",
+        "region": "all",
+        "kind": "displacement",
+        "sigma": 0.002
+      }
+    ],
+    "variables": [
+      {
+        "target": "fiber.angle",
+        "min": 5.0,
+        "max": 75.0
+      },
+      {
+        "target": "fiber.elevation",
+        "min": -45.0,
+        "max": 45.0
+      },
+      {
+        "target": "fiber.k1",
+        "min": 10.0,
+        "max": 160.0
+      }
+    ],
+    "units": {
+      "length": "mm",
+      "stress": "kPa",
+      "force": "N"
+    },
+    "size": 10.0
+  },
+  "mixed": {
+    "note": "Fit grip force, 2D motion and 3D regional strain together. Data came from a finer grid. True E 110 kPa, k₁ 75 kPa, angle 32°. Compare 4 divisions with 2. Look at the third load and mesh check before interpreting the result.",
+    "mesh": "cube",
+    "materials": [
+      {
+        "name": "tissue",
+        "law": "hgo",
+        "pair": true,
+        "E": 82.0,
+        "nu": 0.32,
+        "k1": 43.0,
+        "k2": 3.0,
+        "angle": 20.0
+      }
+    ],
+    "cases": [
+      {
+        "name": "stretch",
+        "region": "xmax",
+        "kind": "displacement",
+        "direction": [
+          0.8,
+          0.0,
+          0.0
+        ],
+        "value": 0.8,
+        "role": "fit"
+      },
+      {
+        "name": "shear",
+        "region": "xmax",
+        "kind": "displacement",
+        "direction": [
+          0.35,
+          0.8,
+          0.0
+        ],
+        "value": 0.873212459828649,
+        "role": "fit"
+      },
+      {
+        "name": "blind",
+        "region": "xmax",
+        "kind": "displacement",
+        "direction": [
+          0.66,
+          -0.45,
+          0.23
+        ],
+        "value": 0.8312640976248162,
+        "role": "check"
+      }
+    ],
+    "channels": [
+      {
+        "name": "grip",
+        "rows": [
+          {
+            "case": "stretch",
+            "region": "xmax",
+            "kind": "force",
+            "component": "x",
+            "value": 1.8800091409350013,
+            "sigma": 0.01
+          },
+          {
+            "case": "stretch",
+            "region": "xmax",
+            "kind": "force",
+            "component": "y",
+            "value": -0.012595957952635713,
+            "sigma": 0.01
+          },
+          {
+            "case": "shear",
+            "region": "xmax",
+            "kind": "force",
+            "component": "x",
+            "value": 0.9724886529791303,
+            "sigma": 0.01
+          },
+          {
+            "case": "shear",
+            "region": "xmax",
+            "kind": "force",
+            "component": "y",
+            "value": 0.673476377163521,
+            "sigma": 0.01
+          },
+          {
+            "case": "blind",
+            "region": "xmax",
+            "kind": "force",
+            "component": "x",
+            "value": 1.5677663469815188,
+            "sigma": 0.01
+          },
+          {
+            "case": "blind",
+            "region": "xmax",
+            "kind": "force",
+            "component": "y",
+            "value": -0.45737585989123064,
+            "sigma": 0.01
+          }
+        ],
+        "case": "stretch",
+        "region": "xmax",
+        "sigma": 0.01,
+        "kind": "force",
+        "unit": "N"
+      },
+      {
+        "name": "markers",
+        "rows": [
+          {
+            "case": "stretch",
+            "frame": "camera",
+            "i": 37.0,
+            "j": 28.0,
+            "du": 2.9718165379351684,
+            "dv": 0.8664030325513739,
+            "unit": "px",
+            "sigma": 0.25,
+            "rho": 0.25
+          },
+          {
+            "case": "stretch",
+            "frame": "camera",
+            "i": 37.0,
+            "j": 103.0,
+            "du": 2.831865215263534,
+            "dv": -0.06667485084452578,
+            "unit": "px",
+            "sigma": 0.25,
+            "rho": 0.25
+          },
+          {
+            "case": "stretch",
+            "frame": "camera",
+            "i": 37.0,
+            "j": 164.0,
+            "du": 2.7129883580284155,
+            "dv": -0.6445395859406392,
+            "unit": "px",
+            "sigma": 0.25,
+            "rho": 0.25
+          },
+          {
+            "case": "stretch",
+            "frame": "camera",
+            "i": 66.0,
+            "j": 28.0,
+            "du": 5.238523011340114,
+            "dv": 1.4232142968077524,
+            "unit": "px",
+            "sigma": 0.25,
+            "rho": 0.25
+          },
+          {
+            "case": "stretch",
+            "frame": "camera",
+            "i": 66.0,
+            "j": 103.0,
+            "du": 5.278826867439788,
+            "dv": -0.10387420278380136,
+            "unit": "px",
+            "sigma": 0.25,
+            "rho": 0.25
+          },
+          {
+            "case": "stretch",
+            "frame": "camera",
+            "i": 66.0,
+            "j": 164.0,
+            "du": 5.214937580876646,
+            "dv": -1.2297591950284752,
+            "unit": "px",
+            "sigma": 0.25,
+            "rho": 0.25
+          },
+          {
+            "case": "shear",
+            "frame": "camera",
+            "i": 37.0,
+            "j": 28.0,
+            "du": 2.7757703887285743,
+            "dv": 2.866439690309678,
+            "unit": "px",
+            "sigma": 0.25,
+            "rho": 0.25
+          },
+          {
+            "case": "shear",
+            "frame": "camera",
+            "i": 37.0,
+            "j": 103.0,
+            "du": 1.0487709159892231,
+            "dv": 2.572823571582721,
+            "unit": "px",
+            "sigma": 0.25,
+            "rho": 0.25
+          },
+          {
+            "case": "shear",
+            "frame": "camera",
+            "i": 37.0,
+            "j": 164.0,
+            "du": -0.35479377594819794,
+            "dv": 2.1656478387047486,
+            "unit": "px",
+            "sigma": 0.25,
+            "rho": 0.25
+          },
+          {
+            "case": "shear",
+            "frame": "camera",
+            "i": 66.0,
+            "j": 28.0,
+            "du": 4.722635216763847,
+            "dv": 5.678077669599999,
+            "unit": "px",
+            "sigma": 0.25,
+            "rho": 0.25
+          },
+          {
+            "case": "shear",
+            "frame": "camera",
+            "i": 66.0,
+            "j": 103.0,
+            "du": 2.0967523576274587,
+            "dv": 4.804795792849363,
+            "unit": "px",
+            "sigma": 0.25,
+            "rho": 0.25
+          },
+          {
+            "case": "shear",
+            "frame": "camera",
+            "i": 66.0,
+            "j": 164.0,
+            "du": 0.023960110901258217,
+            "dv": 4.364617468880543,
+            "unit": "px",
+            "sigma": 0.25,
+            "rho": 0.25
+          },
+          {
+            "case": "blind",
+            "frame": "camera",
+            "i": 37.0,
+            "j": 28.0,
+            "du": 1.0250395046793486,
+            "dv": -0.5845081851252759,
+            "unit": "px",
+            "sigma": 0.25,
+            "rho": 0.25
+          },
+          {
+            "case": "blind",
+            "frame": "camera",
+            "i": 37.0,
+            "j": 103.0,
+            "du": 1.8144137760573935,
+            "dv": -1.3648539442026764,
+            "unit": "px",
+            "sigma": 0.25,
+            "rho": 0.25
+          },
+          {
+            "case": "blind",
+            "frame": "camera",
+            "i": 37.0,
+            "j": 164.0,
+            "du": 2.663952691357759,
+            "dv": -1.9065719408700943,
+            "unit": "px",
+            "sigma": 0.25,
+            "rho": 0.25
+          },
+          {
+            "case": "blind",
+            "frame": "camera",
+            "i": 66.0,
+            "j": 28.0,
+            "du": 2.3107913909275823,
+            "dv": -1.4649654930999005,
+            "unit": "px",
+            "sigma": 0.25,
+            "rho": 0.25
+          },
+          {
+            "case": "blind",
+            "frame": "camera",
+            "i": 66.0,
+            "j": 103.0,
+            "du": 3.5931607817388067,
+            "dv": -2.7032801920897533,
+            "unit": "px",
+            "sigma": 0.25,
+            "rho": 0.25
+          },
+          {
+            "case": "blind",
+            "frame": "camera",
+            "i": 66.0,
+            "j": 164.0,
+            "du": 4.790035483493722,
+            "dv": -3.612760294205411,
+            "unit": "px",
+            "sigma": 0.25,
+            "rho": 0.25
+          }
+        ],
+        "case": "stretch",
+        "kind": "displacement",
+        "component": "u",
+        "region": "all",
+        "frame": "camera",
+        "unit": "px",
+        "sigma": 0.25,
+        "rho": 0.25
+      },
+      {
+        "name": "tissue_strain",
+        "rows": [
+          {
+            "case": "stretch",
+            "kind": "green",
+            "component": "xx",
+            "scope": "volume",
+            "region": "box:gauge",
+            "value": 8.225521754848684,
+            "unit": "%",
+            "sigma": 0.2
+          },
+          {
+            "case": "stretch",
+            "kind": "green",
+            "component": "xy",
+            "scope": "volume",
+            "region": "box:gauge",
+            "value": -0.09276999722768149,
+            "unit": "%",
+            "sigma": 0.2
+          },
+          {
+            "case": "stretch",
+            "kind": "green",
+            "component": "yy",
+            "scope": "volume",
+            "region": "box:gauge",
+            "value": -1.4180464121391967,
+            "unit": "%",
+            "sigma": 0.2
+          },
+          {
+            "case": "shear",
+            "kind": "green",
+            "component": "xx",
+            "scope": "volume",
+            "region": "box:gauge",
+            "value": 3.976786724722403,
+            "unit": "%",
+            "sigma": 0.2
+          },
+          {
+            "case": "shear",
+            "kind": "green",
+            "component": "xy",
+            "scope": "volume",
+            "region": "box:gauge",
+            "value": 2.2038296799198864,
+            "unit": "%",
+            "sigma": 0.2
+          },
+          {
+            "case": "shear",
+            "kind": "green",
+            "component": "yy",
+            "scope": "volume",
+            "region": "box:gauge",
+            "value": -0.8390019502373456,
+            "unit": "%",
+            "sigma": 0.2
+          },
+          {
+            "case": "blind",
+            "kind": "green",
+            "component": "xx",
+            "scope": "volume",
+            "region": "box:gauge",
+            "value": 6.971880738932719,
+            "unit": "%",
+            "sigma": 0.2
+          },
+          {
+            "case": "blind",
+            "kind": "green",
+            "component": "xy",
+            "scope": "volume",
+            "region": "box:gauge",
+            "value": -1.2813765154303791,
+            "unit": "%",
+            "sigma": 0.2
+          },
+          {
+            "case": "blind",
+            "kind": "green",
+            "component": "yy",
+            "scope": "volume",
+            "region": "box:gauge",
+            "value": -1.2749150293379359,
+            "unit": "%",
+            "sigma": 0.2
+          }
+        ],
+        "case": "stretch",
+        "region": "box:gauge",
+        "kind": "green",
+        "component": "xx",
+        "unit": "%",
+        "sigma": 0.2
+      }
+    ],
+    "variables": [
+      {
+        "target": "tissue.E",
+        "min": 30.0,
+        "max": 240.0
+      },
+      {
+        "target": "tissue.k1",
+        "min": 10.0,
+        "max": 180.0
+      },
+      {
+        "target": "tissue.angle",
+        "min": 8.0,
+        "max": 80.0
+      }
+    ],
+    "units": {
+      "length": "mm",
+      "stress": "kPa",
+      "force": "N"
+    },
+    "frames": [
+      {
+        "name": "camera",
+        "u": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "v": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "origin": [
+          0.0,
+          0.0,
+          10.0
+        ],
+        "spacing": [
+          0.05,
+          0.05,
+          0.05
+        ]
+      }
+    ],
+    "regions": [
+      {
+        "name": "gauge",
+        "rmin": [
+          5.0,
+          0.0,
+          0.0
+        ],
+        "rmax": [
+          10.0,
+          10.0,
+          10.0
+        ]
+      }
+    ],
+    "size": 10.0,
+    "divisions": 4,
+    "refine": "split"
+  }
+}

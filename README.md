@@ -10,9 +10,16 @@ These are HDAs necessary to run a GUI for polyfem preprocessing and postprocessi
 | --- | --- | --- |
 | `stevenabramowitch::dev::PolyFEM::2.0` (Object) | `object_stevenabramowitch.dev.PolyFEM.2.0.hdanc` | `PolyFEM.IBS.0.2` |
 | `stevenabramowitch::dev::PolyFEMFields::1.0` (Object) | `object_stevenabramowitch.dev.PolyFEMFields.1.0.hdanc` | New companion |
+| `stevenabramowitch::dev::PolyFEMInverse::1.0` (Object) | `object_stevenabramowitch.dev.PolyFEMInverse.1.0.hdanc` | New companion |
 | `readPVD::1.0` (Object) | `object_readPVD.1.0.hdanc` | `readPVD.0.24` |
 | `MSH_Reader::3.0` (SOP) | `sop_MSH_Reader.3.0.hdanc` | `MSH_Readerv0.8` |
 | `writeMSH::2` (SOP) | `sop_writeMSH.2.hdanc` | earlier standalone writeMSH |
+
+[**PolyFEM Inverse Biomechanics**](docs/inverse.md) fits regional material properties,
+three-dimensional fiber directions and uncertain loads across static experiments.
+Combine force and pressure readings with registered 2D or 3D motion and strain.
+Start with one of nine editable examples, reserve a load for prediction, and inspect
+the measured and predicted values in Houdini or in an offline report.
 
 [**PolyFEM Fields & Flow**](docs/fields.md) runs Laplace / Poisson, diffusion,
 electrostatics, Helmholtz, biharmonic, Stokes, Navier–Stokes and thermoelastic
@@ -28,7 +35,7 @@ parameter interface. Rebuild any time with:
 hython src/build_all.py
 ```
 
-The batch build also copies the four pipeline assets into your `otls`
+The batch build also copies the five pipeline assets into your `otls`
 directory. The standalone writer is built in the project folder. Run
 `hython src/write_msh/build.py` to rebuild just that library. Houdini stamps
 each build, so rebuilding the same source can change the `.hdanc` bytes.
@@ -44,6 +51,7 @@ some-dir/
 ```
 
 ```bash
+hython tests/test_inverse_biomechanics.py
 hython tests/test_polyfem_hda.py     # end-to-end: scene -> json -> sim -> pvd
 hython tests/test_sop_mesh_import.py
 hython tests/test_write_msh_hda.py

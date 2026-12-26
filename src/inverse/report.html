@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>PolyFEM · Inverse biomechanics</title>
+<style>
+:root{color-scheme:dark;--bg:#10161c;--p:#192229;--line:#35434c;--muted:#acbdc7;--text:#e9f1f3;--fit:#60d6c9;--check:#ffc17e;--ink:#102027}
+*{box-sizing:border-box}body{margin:0 auto;background:var(--bg);color:var(--text);font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1170px;padding:28px clamp(14px,4vw,52px) 40px;margin:auto}
+header,.row,.spread,.legend,.bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,.spread{justify-content:space-between}
+header{padding-bottom:14px;border-bottom:1px solid var(--line);font-weight:600;letter-spacing:.02em}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(24px,4vw,32px);font-weight:580;letter-spacing:-.035em;line-height:1.2}
+h2{font-size:17px;font-weight:620}h3{font-weight:550;font-size:14px}b{font-weight:610}
+.heading{margin:26px 0 16px;align-items:flex-end}.muted,p,small{color:var(--muted)}small,.small{font-size:12px}.hi,.fit{color:var(--fit)}.check{color:var(--check)}
+.tag{letter-spacing:.13em;font-size:10px;text-transform:uppercase;font-weight:650}.pill{background:#23323a;padding:3px 9px;border-radius:6px}
+.split{display:grid;grid-template-columns:1.08fr 1fr;gap:14px}.sheet{background:var(--p);border:1px solid #2c3a43;border-radius:12px;padding:18px;min-width:0}
+section{margin-bottom:14px}select,button{color:var(--text);background:#202e37;border:1px solid #465965;font:inherit;border-radius:7px;max-width:100%;padding:6px 10px}
+select:focus,button:focus,input:focus{outline:2px solid var(--fit)}button{cursor:pointer}button:hover{background:#35434c}
+input{accent-color:var(--fit)}.panel{min-width:0}.scroller{overflow:auto;max-height:370px}table{width:100%;border-collapse:collapse;text-align:left;font-size:13px;margin:7px 0}
+td,th{padding:9px 10px 9px 0;text-align:right;white-space:nowrap;border-bottom:1px solid #2b3a44}th{color:var(--muted);font-size:12px;font-weight:550;position:sticky;top:0;background:var(--p)}
+td:first-child,th:first-child{text-align:left}td:last-child,th:last-child{padding-right:0}tbody tr:hover{background:#23333b}
+canvas{width:100%;display:block}#mesh{height:288px;cursor:grab;touch-action:none}#curve,#scatter,#profile{height:200px}
+.bar{flex-wrap:nowrap}input[type=range]{min-width:30px;flex:1}#model{background:radial-gradient(ellipse at center,#22333d,var(--p) 73%)}
+.ramp{background:linear-gradient(90deg,#375a92,#42cbbf,#ffc17e);height:6px;flex:1;border-radius:4px}.legend{margin:2px 0 12px}.line{border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:12px}
+.summary{display:grid;grid-template-columns:repeat(3,1fr);margin:16px 0;gap:6px}.summary b{font-size:clamp(18px,2vw,23px);display:block;letter-spacing:-.02em}.summary small{display:block}.message{border-left:3px solid var(--check);margin:8px 0 8px 1px;padding-left:12px;overflow-wrap:anywhere}
+summary{cursor:pointer;font-weight:560}details+details{margin-top:14px}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted);font-size:12px}
+a{color:var(--fit);text-underline-offset:4px}.links{display:flex;gap:16px;flex-wrap:wrap;margin:12px 0}
+footer{font-size:12px;color:var(--muted);margin:24px 0 0}#legend{margin-top:10px}#curveSummary{margin-bottom:4px}.row label{max-width:100%}#method{max-width:55ch}
+[hidden]{display:none!important}
+@media(max-width:860px){.split{grid-template-columns:minmax(0,1fr)}.sheet{padding:14px}#mesh{height:253px}}
+@media(max-width:460px){.summary{grid-template-columns:1fr 1fr}.heading{align-items:start}button,select{min-height:40px}main{padding-top:16px}.row{gap:7px}}
+@media print{*{print-color-adjust:exact}main{padding:2px}.sheet{break-inside:avoid}.scroller{max-height:none}.links,button{display:none}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="row"><svg width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="#60d6c9" stroke-width="1.5" aria-hidden="true">
+<path d="M16 2 29 9v14L16 30 3 23V9zM16 2v14m13-7-13 7L3 9m13 21V16L3 23m13-7 13 7"/></svg>PolyFEM <span class="muted">/</span> Inverse biomechanics</div>
+<span class="tag muted" id="mode"></span></header>
+<div class="spread heading"><div><h1 id="heading">Model calibration</h1><p id="intro"></p></div><span id="reason" class="pill small"></span></div>
+<div id="warnings" role="status"></div>
+<section class="split">
+<div class="sheet" id="model">
+<div class="spread"><h2>Predicted motion</h2><select id="case" aria-label="Load case"></select></div>
+<canvas id="mesh" aria-label="Surface displacement in the selected experiment. Drag to rotate the model."></canvas>
+<div class="legend small"><span>0</span><span class="ramp"></span><span id="peak"></span></div>
+<div class="bar"><label for="amplify">Display scale</label><input type="range" id="amplify" min="0" max="4" step=".1" value="1"><output id="factor">1×</output><button id="reset">Reset</button></div>
+<div class="row" style="margin:12px 0">
+<label class="row" id="fcontrol"><input type="checkbox" id="fibers" checked> Fiber directions</label>
+<label class="row" id="mcontrol"><input type="checkbox" id="markers"> Marker errors</label></div>
+<p id="markerNote" class="small" hidden></p>
+<p id="state" class="small" aria-live="polite"></p>
+</div>
+<div class="sheet">
+<h2 id="paramsTitle">Parameter estimates</h2>
+<div id="params"></div>
+<div class="summary"><div><small>Training RMS / σ</small><b class="fit" id="fit"></b></div><div><small>Held-out RMS / σ</small><b class="check" id="check"></b></div><div><small>Local rank</small><b id="rank"></b></div></div>
+<p class="small" id="rankNote"></p>
+<div id="optimization"><h3 id="curveSummary"></h3><canvas id="curve" aria-label="Objective versus accepted steps on a logarithmic scale"></canvas></div>
+</div>
+</section>
+<section class="sheet" id="tracking">
+<div class="spread line"><h2>Measurements and predictions</h2><div class="row"><select id="signal" aria-label="Observed quantity"></select>
+<select id="split" aria-label="Data subset"><option value="all">Both sets</option><option value="fit">Training</option><option value="check">Held out</option></select></div></div>
+<div class="split"><div class="panel"><canvas id="scatter" aria-label="Predicted versus measured values with identity line"></canvas>
+<p id="legend" class="small"><b class="fit">● Training</b>　<b class="check">◆ Held out</b>　Dashed line shows exact agreement.</p></div>
+<div class="panel"><div id="points"></div><p id="count" class="small muted" aria-live="polite"></p></div></div>
+</section>
+<section class="sheet" id="performance">
+<h2>Error by case and channel</h2>
+<div id="scores"></div>
+<p class="small">RMS errors use each channel’s physical unit. RMS / σ divides each error by its stated measurement uncertainty before averaging. These diagnostics keep outliers visible even with a robust loss.</p>
+</section>
+<section class="sheet" id="meshCheck" hidden>
+<h2>Mesh sensitivity</h2><p id="refineNote"></p><div id="refinement"></div>
+<p class="small">Parameters were fixed. A change greater than one σ exceeds the stated measurement uncertainty. Two grids alone cannot establish convergence.</p>
+</section>
+<section class="sheet">
+<details open id="diagnostics"><summary>Parameter sensitivity and uncertainty</summary>
+<div class="split"><div class="panel" id="sensitivity"></div><div class="panel" id="correlation"></div></div>
+<p class="small" id="assumptions"></p>
+<div id="noise" hidden><h3>Noise refits</h3><p id="replicates"></p><div id="spread"></div>
+<p class="small">These percentiles describe repeated synthetic training measurements at the fitted model. Every refit starts there. They omit uncertainty in geometry, registration, mesh and material law. Failed or incomplete draws are excluded.</p></div><div id="profileBlock" hidden><h3 id="profileTitle"></h3><canvas id="profile" aria-label="Reoptimized objective over a range of fixed parameter values"></canvas></div></details>
+<details id="restart"><summary>Multiple starting points</summary><div id="starts"></div></details>
+<details><summary>Load cases and numerical checks</summary><div id="numerics"></div><pre id="setup"></pre></details>
+</section>
+<footer>Local simulation report · Research use · Keep the run folder together for the linked tables.
+<div class="links" id="files"></div></footer>
+</main>
+<script type="application/json" id="data">{{INVERSE_DATA}}</script>
+<script>
+"use strict";
+const data=JSON.parse(document.getElementById("data").textContent), r=data.result, dg=r.diagnosis;
+const $=id=>document.getElementById(id), put=(id,s)=>$(id).textContent=s;
+const fmt=(x,n=4)=>x==null||!Number.isFinite(x)?"—":x===0?"0":(Math.abs(x)<.0001||Math.abs(x)>1e5?x.toExponential(n-1):String(+x.toPrecision(n)));
+const title=s=>s.replaceAll("_"," "), color={fit:"#60d6c9",check:"#ffc17e",ink:"#c0cfd6",grid:"#35434c"};
+const elem=(tag,text,parent)=>{const e=document.createElement(tag);e.textContent=text;parent.appendChild(e);return e};
+function table(id,columns,rows){
+ const host=$(id);host.replaceChildren();
+ const div=elem("div","",host);div.className="scroller";
+ const tbl=elem("table","",div), tr=tbl.createTHead().insertRow();
+ columns.forEach(c=>elem("th",c,tr));
+ const body=tbl.createTBody();
+ for(const row of rows){const line=body.insertRow();row.forEach(cell=>{const td=line.insertCell();
+ td.textContent=cell;if(cell==="Training"||cell==="Held out")td.className=cell==="Training"?"fit":"check"})}
+}
+const part=x=>x==="fit"?"Training":"Held out";
+put("heading",{fit:"Model calibration",forward:"Forward prediction",sensitivity:"Sensitivity study"}[r.mode]);
+const laws={linear:"Linear elasticity",neo:"Neo-Hookean",corot:"Fixed corotational",ogden:"Ogden",mr:"Mooney–Rivlin",hgo:"HGO fibers",goh:"Dispersed GOH fibers"};
+put("intro",(laws[r.law]||"Solid")+"  ·  "+r.cases.length+" load cases  ·  "+r.nodes.toLocaleString()+" nodes  ·  "+r.elements.toLocaleString()+" elements");
+put("mode",r.calls+" solves  /  "+fmt(r.elapsed,3)+" s");put("reason",r.stop);
+for(const msg of r.warnings)elem("div",msg,$("warnings")).className="message";
+put("fit",fmt(r.fit_rms,3));put("check",fmt(r.check_rms,3));put("rank",dg.rank==null?"—":dg.rank+" / "+r.parameters.length);
+put("rankNote",dg.rank==null?"No local sensitivity estimate.":dg.rank<r.parameters.length?"The response cannot distinguish all fitted variables.":"Full local rank does not establish a unique material. Check sensitivity to mesh resolution and loading.");
+put("paramsTitle",r.mode==="fit"?"Parameter estimates":"Specified parameters");
+if(r.parameters.length)table("params",["Variable","Start",r.mode==="fit"?"Fitted":"Value","Unit"],r.parameters.map(p=>[p.targets,fmt(p.initial),fmt(p.value,6),p.unit]));
+else put("params","Fixed material parameters");
+$("optimization").hidden=!data.history.length;
+put("curveSummary","Best objective · "+fmt(r.objective));
+function canvas(id){
+ const node=$(id),w=node.clientWidth,h=node.clientHeight,px=Math.min(devicePixelRatio||1,2);
+ node.width=w*px;node.height=h*px;const c=node.getContext("2d");c.scale(px,px);c.font="11px system-ui";return {c,w,h};
+}
+function line(c,x,y,X,Y,col){c.strokeStyle=col;c.beginPath();c.moveTo(x,y);c.lineTo(X,Y);c.stroke()}
+function graph(id,pts,xlabel,ylabel,cartesian=false,log=false){
+ const {c,w,h}=canvas(id);if(!w||!pts.length)return;
+ const left=57,right=w-22,base=h-38,top=25;
+ let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
+ pts.forEach(([x,y])=>{x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y)});
+ if(cartesian){x0=y0=Math.min(x0,y0);x1=y1=Math.max(x1,y1)}
+ if(x1===x0){x1+=.1*(Math.abs(x1)||1);x0-=.1*(Math.abs(x0)||1)}
+ if(y1===y0){y1+=.1*(Math.abs(y1)||1);y0-=.1*(Math.abs(y0)||1)}
+ const X=x=>left+(right-left)*(x-x0)/(x1-x0),Y=y=>base-(base-top)*(y-y0)/(y1-y0);
+ c.fillStyle=color.ink;c.textAlign="left";c.fillText(ylabel,0,12);
+ for(let i=0;i<=4;i++){
+   let y=y0+(y1-y0)*i/4;
+   line(c,left,Y(y),right,Y(y),color.grid);c.textAlign="right";c.fillText(fmt(log?10**y:y,log?2:4),left-6,Y(y)+4);
+   if(i%2===0){let x=x0+(x1-x0)*i/4;c.textAlign=i===4?"right":"center";c.fillText(fmt(x,3),X(x),base+15)}
+ }
+ c.textAlign="center";c.fillText(xlabel,(left+right)/2,h-4);
+ if(cartesian){c.setLineDash([4,4]);line(c,left,base,right,top,color.ink);c.setLineDash([])}
+ else{c.lineWidth=2;for(let i=1;i<pts.length;i++)line(c,X(pts[i-1][0]),Y(pts[i-1][1]),X(pts[i][0]),Y(pts[i][1]),color.fit)}
+ for(const [x,y,group] of pts){c.fillStyle=color[group||"fit"];c.globalAlpha=pts.length>200?.6:1;c.beginPath();
+ if(group==="check"){c.moveTo(X(x),Y(y)-4);c.lineTo(X(x)+4,Y(y));c.lineTo(X(x),Y(y)+4);c.lineTo(X(x)-4,Y(y));c.closePath()}
+ else c.arc(X(x),Y(y),3,0,Math.PI*2);c.fill()}
+}
+const signals=[...new Set(data.samples.map(q=>q.slice(2,5).join("|")))];
+signals.forEach((s,i)=>{const n=s.split("|");$("signal").add(new Option(title(n[0])+" "+n[1]+" ("+n[2]+")",i))});
+$("tracking").hidden=!signals.length;$("performance").hidden=!r.groups.length;
+if(data.samples.length<r.training_count+r.check_count)elem("p","Showing a sample of the observations. Use measurements.csv for all readings.",$("tracking"));
+if(r.groups.length>1000)elem("p","Showing the first 1,000 groups. Use groups.csv for the full breakdown.",$("performance"));
+function plotSignal(){
+ if(!signals.length)return;
+ const what=signals[+$("signal").value], subset=$("split").value;
+ const rows=data.samples.filter(q=>q.slice(2,5).join("|")===what&&(subset==="all"||q[5]===subset));
+ graph("scatter",rows.map(q=>[q[6],q[7],q[5]]),"Measured · "+what.split("|")[2],"Predicted",true);
+ table("points",["Case","ID","Measured","Model","Δ / σ"],rows.slice(0,300).map(q=>[q[0],q[9],fmt(q[6],5),fmt(q[7],5),fmt(q[8],3)]));
+ put("count",rows.length?rows.length+" values in plot. Table shows "+Math.min(rows.length,300)+". Full data in measurements.csv.":"This subset has no matching observations.")
+}
+$("signal").onchange=$("split").onchange=plotSignal;
+table("scores",["Case","Set","Channel","Component","n","Start RMS","Final RMS","Unit","RMS / σ","Bias","Max |Δ|"],
+r.groups.slice(0,1000).map(g=>[g.case,part(g.role),g.channel,title(g.kind)+" "+g.component,g.n,fmt(g.initial_rms),fmt(g.rms),g.unit,fmt(g.normalized_rms),fmt(g.bias),fmt(g.max_abs)]));
+$("diagnostics").hidden=dg.rank==null;
+if(dg.rank!=null){
+ table("sensitivity",["Variable","Sensitivity","Local SD"],r.parameters.map((p,i)=>[p.name,fmt(dg.sensitivity[i]),fmt(p.local_sd)]));
+ if(dg.correlation){
+   table("correlation",["Correlation",...r.parameters.map(p=>p.name)],dg.correlation.map((a,i)=>[r.parameters[i].name,...a.map(x=>fmt(x,3))]));
+ }else table("correlation",["Weakest combination","Coefficient"],Object.entries(dg.weakest).map(([k,v])=>[k,fmt(v)]));
+ put("assumptions","Sensitivity is the norm of the data derivative per bounded coordinate, scaled by the specified noise model. Local SD assumes known Gaussian errors. It excludes priors, balancing, robust weighting, bounds and mesh error. "+(r.correlated_groups?r.correlated_groups+" correlated training groups.":"Errors are treated as independent. Check that this is reasonable for adjacent image samples."));
+}
+if(r.noise){
+ const a=r.noise;
+ $("noise").hidden=false;
+ put("replicates",a.successful+" completed of "+a.attempted+" attempted · "+a.requested+" requested");
+ if(a.summary.length)table("spread",["Parameter","SD","10th","Median","90th","Near bound"],a.summary.map(p=>[p.name,fmt(p.sd),fmt(p.p10),fmt(p.median),fmt(p.p90),p.near_bound]));
+ elem("a","noise_refits.csv",$("files")).href="noise_refits.csv";
+ if(a.summary.length)elem("a","noise_summary.csv",$("files")).href="noise_summary.csv";
+}
+if(r.profile.length)elem("a","profile.csv",$("files")).href="profile.csv";
+if(r.profile.length){$("profileBlock").hidden=false;put("profileTitle","Fixed-parameter sweep · "+r.profile[0].parameter)}
+$("restart").hidden=r.starts.length<2;
+table("starts",["Start","Objective","Reason",...r.parameters.map(p=>p.name)],r.starts.map(a=>[a.index,fmt(a.objective),a.reason||a.failure,...r.parameters.map(p=>fmt(a.final?.[p.name]))]));
+table("numerics",["Case","Control","Load","Unit","Min J","Max J","Balance residual"],r.cases.map(q=>[q.name,q.kind,fmt(q.value),q.unit,fmt(q.min_J),fmt(q.max_J),fmt(q.force_balance)]));
+put("setup",data.description);
+const refine=r.refinement;
+if(refine?.groups?.length){
+ $("meshCheck").hidden=false;
+ put("refineNote",r.elements.toLocaleString()+" → "+refine.elements.toLocaleString()+" elements · "+(refine.mode==="tube"?"Tube rebuilt at double resolution":"Original geometry subdivided"));
+ table("refinement",["Case","Quantity","Component","RMS change","Unit","Relative change","RMS / σ"],
+ refine.groups.slice(0,1000).map(g=>[g.case,title(g.kind),g.component,fmt(g.rms),g.unit,g.relative_l2==null?"—":fmt(g.relative_l2*100)+"%",fmt(g.normalized_rms)]));
+ elem("a","mesh_check.csv",$("files")).href="mesh_check.csv";
+}
+for(const f of ["results.json",...(r.parameters.length?["parameters.csv"]:[]),...(data.samples.length?["measurements.csv","groups.csv"]:[]),...(dg.rank!=null?["sensitivity.csv"]:[]),...(data.history.length?["history.csv"]:[])]){
+ const a=elem("a",f,$("files"));a.href=f;
+}
+r.cases.forEach((q,i)=>$("case").add(new Option(q.name+" · "+part(q.role),i)));
+const firstCheck=r.cases.findIndex((q,i)=>q.role==="check"&&data.meshes[i]);if(firstCheck>=0)$("case").value=firstCheck;
+let yaw=.64,pitch=-.46,drag=null,hits=[];
+function drawModel(){
+ const i=+$("case").value,m=data.meshes[i],info=r.cases[i],amp=+$("amplify").value;
+ const {c,w,h}=canvas("mesh");
+ put("factor",amp.toFixed(1)+"×");
+ put("peak",fmt(info.max_displacement)+" "+r.model_units.length+" displacement");
+ put("state",title(info.kind)+" on "+info.region+" · "+fmt(info.value)+" "+info.unit+" · minimum J "+fmt(info.min_J,4));
+ $("fcontrol").hidden=!m?.fibers?.length;
+ hits=[];
+ $("mcontrol").hidden=!m?.markers?.length;
+ $("markerNote").hidden=!m?.markers?.length||!$("markers").checked;
+ if(!m){c.fillStyle=color.ink;c.textAlign="center";c.font="13px system-ui";c.fillText("Open the full geometry in Houdini.",w/2,h/2);return}
+ const mid=[0,1,2].map(k=>(Math.max(...m.x.map(p=>p[k]))+Math.min(...m.x.map(p=>p[k])))/2);
+ const a=m.dim===2?0:yaw,b=m.dim===2?-Math.PI/2:pitch;
+ const rot=p=>[p[0]*Math.cos(a)-p[1]*Math.sin(a),p[2]*Math.cos(b)-(p[0]*Math.sin(a)+p[1]*Math.cos(a))*Math.sin(b),
+ (p[0]*Math.sin(a)+p[1]*Math.cos(a))*Math.cos(b)+p[2]*Math.sin(b)];
+ const points=m.x.map((p,j)=>rot(p.map((z,k)=>z-mid[k]+amp*m.u[j][k])));
+ const ext=[0,1].map(j=>points.reduce((v,p)=>Math.max(Math.abs(p[j]),v),1e-12));
+ const s=.43*Math.min(w/ext[0],h/ext[1]), mag=m.u.map(v=>Math.hypot(...v)/Math.max(1e-15,info.max_displacement));
+ const screen=points.map(p=>[w/2+p[0]*s,h/2-p[1]*s,p[2]]);
+ const ramp=[[55,90,146],[66,203,191],[255,193,126]];
+ for(const q of m.triangles.map((t,i)=>[t,t.reduce((a,id)=>a+points[id][2],0),i]).sort((x,y)=>y[1]-x[1])){
+    const t=q[0],v=Math.min(1,t.reduce((a,id)=>a+mag[id],0)/3),k=v<.5?0:1,u=2*v-k;
+    const rgb=ramp[k].map((x,j)=>Math.round(x*(1-u)+u*ramp[k+1][j]));
+    c.beginPath();t.forEach((id,n)=>{const p=screen[id];if(n)c.lineTo(p[0],p[1]);else c.moveTo(p[0],p[1])});c.closePath();
+    c.fillStyle="rgb("+rgb.join(",")+")";c.fill();
+    c.strokeStyle="rgba(11,28,35,.36)";c.lineWidth=.7;c.stroke();
+    if(m.fibers?.length && $("fibers").checked){
+      const center=[0,1].map(j=>t.reduce((sum,id)=>sum+screen[id][j],0)/3);
+      const half=Math.sqrt(Math.abs((screen[t[1]][0]-screen[t[0]][0])*(screen[t[2]][1]-screen[t[0]][1])-
+                     (screen[t[1]][1]-screen[t[0]][1])*(screen[t[2]][0]-screen[t[0]][0])))*.27;
+      c.save();c.clip();c.lineWidth=1.65;
+      m.fibers.forEach(([base,du],j)=>{
+         const v=rot(base[q[2]].map((p,k)=>p+amp*du[q[2]][k])),s=half/Math.max(1e-12,Math.hypot(...v));
+         line(c,center[0]-s*v[0],center[1]+s*v[1],center[0]+s*v[0],center[1]-s*v[1],j?"#f1faff":"#142638")
+      });c.restore();
+    }
+ }
+ if(!$("markerNote").hidden){
+    const note="Largest |error| / σ per location. All depths shown. Select a point. ";
+    const limit=m.marker_count>m.markers.length?"Showing the largest "+m.markers.length+" of "+m.marker_count+". ":"";
+    put("markerNote",note+limit+"Teal ≤ 1, amber ≤ 2, red > 2.");
+    hits=m.markers.map(q=>{
+      const p=rot(q[0].map((x,j)=>x-mid[j]+amp*q[1][j]));
+      return [w/2+p[0]*s,h/2-p[1]*s,q]
+    });
+    c.save();
+    for(const [x,y,q] of [...hits].reverse()){
+       const a=Math.abs(q[2]);
+       c.lineWidth=1.6;c.strokeStyle="#10161c";c.fillStyle=a>2?"#ff646d":a>1?"#ffbf62":"#49e6c3";
+       c.beginPath();c.arc(x,y,hits.length>100?3:5,0,Math.PI*2);c.fill();c.stroke();
+    }
+    c.restore();
+ }
+ if(m.dim===3){c.fillStyle=color.ink;c.textAlign="right";c.fillText("Drag to rotate",w-6,h-8)}
+}
+const mesh=$("mesh");
+mesh.onpointerdown=e=>{drag=[e.clientX,e.clientY];mesh.setPointerCapture(e.pointerId)};
+mesh.onpointermove=e=>{if(drag){yaw+=(e.clientX-drag[0])*.01;pitch+=(e.clientY-drag[1])*.01;drag=[e.clientX,e.clientY];drawModel()}};
+mesh.onpointerup=mesh.onpointercancel=mesh.onlostpointercapture=()=>drag=null;
+mesh.onclick=e=>{
+ const b=mesh.getBoundingClientRect(),x=e.clientX-b.left,y=e.clientY-b.top;
+ let p=null,d=14;
+ for(const h of hits){const t=Math.hypot(h[0]-x,h[1]-y);if(t<d){d=t;p=h[2]}}
+ if(p)put("markerNote",p[3]+" / "+p[4]+" · "+title(p[5])+" "+p[6]+" · "+part(p[7])+" · signed error "+fmt(p[2])+" σ");
+};
+$("amplify").oninput=$("case").onchange=$("markers").onchange=$("fibers").onchange=drawModel;
+$("reset").onclick=()=>{yaw=.64;pitch=-.46;$("amplify").value=1;drawModel()};
+function redraw(){
+ drawModel();plotSignal();
+ if(data.history.length)graph("curve",data.history.map((q,i)=>[i,Math.log10(Math.max(q.best,1e-20))]),"Accepted steps and starts","Objective · log scale",false,true);
+ if(r.profile.length)graph("profile",r.profile.filter(q=>q.objective!=null).map(q=>[q.value,q.objective]),r.profile[0].parameter,"Objective");
+}
+$("diagnostics").ontoggle=redraw;
+window.addEventListener("resize",redraw);
+redraw();
+</script>
+</body>
+</html>

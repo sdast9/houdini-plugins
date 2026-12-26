@@ -1,8 +1,8 @@
 """Build the project HDAs.
 
 Usage: hython src/build_all.py
-Builds MSH Reader, PolyFEM, Fields & Flow, Read PVD, and writeMSH in houdini_HDAs/.
-The four pipeline assets also publish to the Houdini user otls directory.
+Builds MSH Reader, PolyFEM, Fields & Flow, Inverse Biomechanics, Read PVD, and writeMSH in houdini_HDAs/.
+The five pipeline assets also publish to the Houdini user otls directory.
 The standalone writeMSH build is project-local.
 """
 
@@ -25,13 +25,14 @@ sys.path.insert(0, HERE)
 from msh_reader import build as msh_build  # noqa: E402
 from polyfem import build as polyfem_build  # noqa: E402
 from fields import build as fields_build  # noqa: E402
+from inverse import build as inverse_build  # noqa: E402
 from readpvd import build as readpvd_build  # noqa: E402
 from write_msh import build as write_msh_build  # noqa: E402
 from common import check_parts  # noqa: E402
 import hda_build  # noqa: E402 (shared by the builders)
 
 OTLS_DIR = os.path.join(hou.homeHoudiniDirectory(), "otls")
-PIPELINE_BUILDERS = (msh_build, polyfem_build, readpvd_build, fields_build)
+PIPELINE_BUILDERS = (msh_build, polyfem_build, readpvd_build, fields_build, inverse_build)
 
 
 def _build_stage():

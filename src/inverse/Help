@@ -1,0 +1,51 @@
+= PolyFEM Inverse Biomechanics 1.0 =
+
+#type: node
+#context: obj
+#internal: stevenabramowitch::dev::PolyFEMInverse::1.0
+#tags: polyfem, inverse, biomechanics, optimization, tracking, materials, fibers
+
+"""Estimate stiffness, fiber directions and loads by matching simulated forces, pressures, displacements and strains to experimental measurements."""
+
+== Quick start ==
+
+# Save a HIP file and create __PolyFEM Inverse Biomechanics__ at object level. On __Main__ set __PolyFEM Binary__ to the project fork's PolyFEM_bin. A new node checks POLYFEM_BIN, then POLYFEM_MECHANICS_BIN, then the system search path.
+# Choose __Start Here__ and press __Load Example__. A 1 mm cube has one fixed face. A 5 N pull causes the opposite face to move 0.05 mm. The starting Young’s modulus is 60 MPa.
+# Press __Check Setup__ and __Data ▸ Preview Data__. The searchable table shows the active data. Open it again after __Open Results__ for predictions and errors. Review supports, units and counts. __Write Inputs__ lets you inspect the initial model without running the search.
+# Press __Run Background__. Wait for completion, then __Open Results__ and __View Report__. Expect a fitted modulus near 100 MPa. Switch __Results ▸ Experiment__ to 2 to predict the force for a 0.08 mm stretch. Expect 8 N.
+# Try __Pressurized Wall__. Two loads help infer the angle and stiffness of crossing fibers. Experiment 3 is a held-out prediction. Enable __Show Fiber Families__ and use __Cut Away Front Half__ to see inside the wall. Compare the mesh check with measurement uncertainty.
+
+__Force + Images + Strain__ uses three measurement types from a finer simulation. Compare four divisions with two to see how resolution changes the apparent material. Each run has a separate output folder.
+
+== Bring your experiment ==
+
+* __Mesh__ accepts a reference triangle mesh in XY or a tetrahedral solid. Supply unloaded positions in model length units. A 2D model requires thickness for total forces. Use a 3D model with an image frame for planar observations of a 3D specimen.
+* __Materials__ assigns regions by body ID, group or box. Use the same material law and fiber layout across regions. Use constants, cell vectors or a cylindrical frame to describe fiber families. Fitted angles rotate a reference field in degrees. A symmetric pair uses plus and minus the angle. Elevation tilts both families out of that plane. Supply a local sheet normal for curved solids. Nonzero elevation needs consistently oriented vectors.
+* __Experiments__ defines what you applied. Each named case is an independent equilibrium from rest. Use fixed travel, tracked nodal motion, total force, nodal force, traction or pressure. Positive pressure pushes into the solid. The fixed region can be empty if other constraints remove all rigid motion.
+* __Data__ defines what you observed. Give each channel a unique name and match its case name to Experiments. Combine a single reading, a pasted table, CSV, TSV or registered SOP point attributes. __Map Columns__ previews three rows and lets you choose the meaning of each column. __Write Templates__ exports synthetic examples and your rest node numbers.
+* A load cell gives the signed force the grip applies to the specimen. To measure the force on a moving grip, prescribe travel and observe the reaction there. To measure motion under a known load, prescribe force and observe unconstrained points. Use gauge pressure as an observation only when the pressure amplitude is an unknown. Compressive grip pressure requires a fully constrained flat grip.
+* __Registration__ defines a right-handed frame. Supply the physical origin, U and V directions and pixel or voxel sizes. U follows increasing i, V follows increasing j and W is their cross product. The unloaded locations must already be registered. Select the correct strain measure and tensor or engineering shear.
+* __Fit__ chooses unknowns, bounds, starting values from the model, priors and regional penalties. For a shared coefficient give the material names separated by commas. Keep initial values equal. Use __Check Sensitivity__ before fitting a large set of unknowns.
+
+== Data conventions ==
+
+Use a row such as `case,x,y,z,ux,uy,uz,unit,sigma` or `case,kind,region,component,value,unit,sigma`. Blank component entries are omitted. Zero is a measurement. Map original column names with `Load=fx,Label=-`. A dash explicitly excludes a column. Use zero-based rest point numbers or physical coordinates.
+
+Regions include `xmin`, `xmax`, `tag:10`, `body:2`, `box:gauge` and `group:grip`. Use __Sampling__ to distinguish the outer surface from a volume. The solver interpolates point motion within elements. Regional results use reference area or volume. At element interfaces, strain samples use volume-weighted adjacent cell values.
+
+Uncertainty is one standard deviation in the same unit as the reading. __Shared Error__ specifies pairwise correlation for the same quantity and component in a case, frame and channel. A CSV `group` column separates independent patches. Use repeat measurements to justify this setting. Avoid counting displacements and strains derived from those displacements as independent data.
+
+== Check the fit ==
+
+Reserve at least one whole experiment for prediction. A held-out row in a fitted experiment shares its load and geometry. A small error alone cannot establish unique parameters. Inspect local data rank, parameter correlations, independent loads, mesh sensitivity, multiple starts and profile sweeps. __Noise Refits__ simulates new training data under the selected Gaussian noise model. It cannot account for incorrect registration, geometry or constitutive assumptions.
+
+Results are saved in a new numbered folder. __Stop__ requests cancellation. __Restart from Best__ starts a fresh search after checking the prior inputs and solver. __Apply Fitted Values__ changes editable controls in one undo step. Reload the original settings to verify the old results again.
+
+The __output__ SOP carries the clean mesh, solution, reaction, deformation gradient, Green strain, volume ratio and material fields. __VIEWPORT__ handles display scaling and guides. __Extract Measurement Points__ links the MEASUREMENTS SOP to a new object for the Geometry Spreadsheet. Each scalar has its prediction, observation, unit and signed error. Regional readings use centroids and gauges use their first endpoint.
+
+== Scope and help ==
+
+Use for research with quasi-static first-order solids, known reference geometry and pretracked observations. Check the mesh, rigid supports, data units and coverage before increasing the solver budget. No automatic image registration, prestress recovery, time-history law or contact inversion is performed. The examples contain synthetic measurements. Run folders and offline reports include potentially sensitive data.
+
+* [Worked protocols, CSV columns, fitting methods and limits (docs/inverse.md)|https://github.com/sdast9/houdini-plugins/blob/main/docs/inverse.md]
+* [PolyFEM and Read PVD guide|https://github.com/sdast9/houdini-plugins/blob/main/docs/hdas.md]

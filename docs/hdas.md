@@ -10,8 +10,15 @@ old definitions; installed-library state should be checked in Houdini.
 | `MSH_Reader::3.0` (SOP) | `sop_MSH_Reader.3.0.hdanc` | 2.2 |
 | `stevenabramowitch::dev::PolyFEM::2.0` (Object) | `object_stevenabramowitch.dev.PolyFEM.2.0.hdanc` | 1.2 |
 | `stevenabramowitch::dev::PolyFEMFields::1.0` (Object) | `object_stevenabramowitch.dev.PolyFEMFields.1.0.hdanc` | New companion |
+| `stevenabramowitch::dev::PolyFEMInverse::1.0` (Object) | `object_stevenabramowitch.dev.PolyFEMInverse.1.0.hdanc` | New companion |
 | `readPVD::1.0` (Object) | `object_readPVD.1.0.hdanc` | readPVD_higher_order 0.26 |
 | `writeMSH::2` (SOP) | `sop_writeMSH.2.hdanc` | earlier standalone writeMSH |
+
+[**PolyFEM Inverse Biomechanics**](inverse.md) fits regional material properties,
+three-dimensional fiber directions and uncertain loads across static experiments.
+Combine force and pressure readings with registered 2D or 3D motion and strain.
+Start with one of nine editable examples, reserve a load for prediction, and inspect
+the measured and predicted values in Houdini or in an offline report.
 
 [**PolyFEM Fields & Flow**](fields.md) runs Laplace / Poisson, diffusion,
 electrostatics, Helmholtz, biharmonic, Stokes, Navier–Stokes and thermoelastic
@@ -44,7 +51,7 @@ tags to positive integers when needed, and also accepts hexahedra.
 
 Run `hython src/write_msh/build.py` from this directory to rebuild just the
 project writer. The batch build also refreshes this project copy. Its user
-`otls/` install step covers the four simulation pipeline assets.
+`otls/` install step covers the five simulation pipeline assets.
 
 ## Inspect a mesh or run
 
@@ -88,11 +95,12 @@ Restart Houdini or refresh asset libraries. A scene can load a definition
 from the previous path. If controls are missing, check the current definition
 in Asset Manager and select the rebuilt library after opening the scene.
 Install the project `sop_writeMSH.2.hdanc` separately to use its new controls.
-The four operator type names and previous parameter names are unchanged.
+Existing operator type names and parameter names are unchanged.
 
 Tests (headless, also exercise the real PolyFEM binary):
 
 ```bash
+hython tests/test_inverse_biomechanics.py
 hython tests/test_polyfem_hda.py         # end-to-end: scene -> json -> sim -> pvd
 hython tests/test_write_msh_hda.py       # packaged writeMSH on Tet Conform / Tet Embed
 hython tests/test_mesh_inspection.py     # sparse quality groups and tagged round trips
