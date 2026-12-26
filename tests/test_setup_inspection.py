@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -31,6 +32,32 @@ class SetupInspection(unittest.TestCase):
         self.mod = self.node.hdaModule()
         self.assertEqual(Path(self.node.type().definition().libraryFilePath()), self.library)
         self.node.setParms({"working_dir": str(self.work), "polyfem_bin": POLYFEM_BIN})
+
+    def test_new_mechanics_solver_default_and_explicit_override(self):
+        preferred = str(self.root / "default solver")
+        override = str(self.root / "explicit solver")
+        for shared, mechanics, expected in (
+            (None, None, ""),
+            (None, preferred, preferred),
+            ("   ", " " + preferred + " ", preferred),
+            (override, preferred, override),
+            (override, None, override),
+        ):
+            with self.subTest(shared=shared, mechanics=mechanics), patch.dict(os.environ):
+                for key, value in (("POLYFEM_BIN", shared), ("POLYFEM_MECHANICS_BIN", mechanics)):
+                    if value is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = value
+                with patch.object(subprocess, "run") as launch:
+                    node = hou.node("/obj").createNode(self.node.type().name(), exact_type_name=True)
+                    self.addCleanup(node.destroy)
+                    launch.assert_not_called()
+                self.assertEqual(node.parm("polyfem_bin").unexpandedString(), expected)
+                self.assertEqual(node.parm("working_dir").unexpandedString(), "$HIP/polyfem/$OS/")
+                self.assertEqual(node.evalParm("forces_fields"), 1)
+                self.assertEqual(node.node("output").input(0), node.node("all"))
+                self.assertEqual(self.node.parm("polyfem_bin").unexpandedString(), POLYFEM_BIN)
 
     def test_directory_checks_and_warnings_do_not_run_solver(self):
         def directory_issues():

@@ -58,6 +58,13 @@ Reports can include absolute file paths, so review them before sharing.
 | PolyFEM | **Solver Info** below PolyFEM Binary | Compiled revision and an exact SHA-256 comparison with the executable recorded in the working directory's run manifest, when available. |
 | Read PVD | **Check Sequence** under Source Block | Readable, missing and invalid steps, the first topology change and up to six examples of affected steps in Details. |
 
+New **PolyFEM 2.0** nodes use `POLYFEM_BIN` when set. If it is blank or
+unset, they use `POLYFEM_MECHANICS_BIN`. Set the latter in a Houdini
+package for a mechanics-only default. You can still select any executable
+on the node. Opening a saved scene preserves the recorded path, including
+an empty path. Replacing the file at that path changes the executable a
+saved node will run.
+
 Use **Solver Info** only with a trusted executable. It runs `--build_info`
 with a five-second timeout. **Check Setup** does not start a solver. It
 checks for folder and file conflicts and distinguishes warnings from errors.

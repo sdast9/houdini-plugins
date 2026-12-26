@@ -19,10 +19,11 @@ units and typical values.
 
 == Quick start ==
 
-# __Main tab__: set __PolyFEM Binary__ to your `PolyFEM_bin` and
-  __Working Directory__ to a folder for this simulation. Type it as
-  `$HIP/sim/` to keep it next to the scene: moving the scene folder then
-  keeps every input.
+# __Main tab__ lets you choose __PolyFEM Binary__ and __Working Directory__.
+  New nodes use `POLYFEM_BIN` if set, then `POLYFEM_MECHANICS_BIN` as a
+  mechanics-only default. You can select another executable on the node.
+  Saved nodes keep their paths. Use `$HIP/sim/` to keep the working
+  folder next to the scene.
 # __Solver Info__ runs the selected executable with `--build_info`.
   It shows the compiled revision and compares its executable hash with
   the run manifest in this Working Directory. Use it with a trusted

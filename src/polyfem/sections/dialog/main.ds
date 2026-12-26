@@ -7,7 +7,7 @@
             label   "PolyFEM Binary"
             type    file
             default { "" }
-            help    "Path to the PolyFEM executable (PolyFEM_bin) that will run the simulation. Point it at the binary you built; the Run buttons call it with the params.json this node writes."
+            help    "Choose the PolyFEM executable for this simulation. New nodes use POLYFEM_BIN first, then POLYFEM_MECHANICS_BIN. Use Solver Info to check the selected build."
             parmtag { "script_callback" "hou.pwd().hm().polyfem_bin_check(kwargs)" }
             parmtag { "script_callback_language" "python" }
         }

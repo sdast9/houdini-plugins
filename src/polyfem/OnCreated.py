@@ -19,10 +19,10 @@ node.layoutChildren()
 forces = node.parm("forces_fields")
 if forces is not None:
     forces.set(1)
-# Smart defaults for new nodes (saved scenes keep their own values):
-# pre-fill PolyFEM Binary from $POLYFEM_BIN when set, and default Working
-# Directory to a portable per-node folder under $HIP.
-env_bin = os.environ.get("POLYFEM_BIN", "").strip()
+# Keep explicit session overrides ahead of the mechanics-only default.
+# Only new nodes inherit these paths. Saved scenes keep their own values.
+env_bin = (os.environ.get("POLYFEM_BIN", "").strip()
+           or os.environ.get("POLYFEM_MECHANICS_BIN", "").strip())
 bin_parm = node.parm("polyfem_bin")
 if env_bin and bin_parm is not None and not bin_parm.unexpandedString().strip():
     bin_parm.set(env_bin)
