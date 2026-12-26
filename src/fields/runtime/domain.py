@@ -167,10 +167,10 @@ def domain(node):
                 groups=groups, names=names, geo=geo, flipped=flipped, uncertain=uncertain)
 
 
-def write_domain(mesh, directory, ids):
+def write_domain(mesh, directory, ids, filename="domain.msh"):
     """Use one dense ordering for all sources, including sparse Gmsh node tags."""
     points, cells = mesh["points"], mesh["cells"]
-    with (directory / "domain.msh").open("w", encoding="ascii", newline="\n") as handle:
+    with (directory / filename).open("w", encoding="ascii", newline="\n") as handle:
         handle.write(f"$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n{len(points)}\n")
         np.savetxt(handle, np.column_stack((np.arange(1, len(points)+1), points)),
                    fmt="%d %.17g %.17g %.17g")
@@ -178,6 +178,8 @@ def write_domain(mesh, directory, ids):
         rows = np.column_stack((np.arange(1, len(cells)+1), cells + 1))
         np.savetxt(handle, rows, fmt=f"%d {_GMSH_ID[mesh['kind']]} 2 1 1" + " %d" * cells.shape[1])
         handle.write("$EndElements\n")
+    if filename != "domain.msh":
+        return
     assigned = ids > 0
     np.savetxt(directory / "sidesets.txt",
                np.column_stack((ids[assigned], mesh["facets"][assigned])), fmt="%d")

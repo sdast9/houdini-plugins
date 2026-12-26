@@ -2,7 +2,7 @@
 
 _RAMP = np.array([[0.020, 0.045, 0.25], [0.025, 0.26, 0.63], [0.025, 0.62, 0.54],
                   [0.68, 0.83, 0.25], [1.0, 0.38, 0.055]])
-_RESULT_LABELS = {"solution": "Scalar solution", "velocity": "Speed", "pressure": "Pressure",
+_RESULT_LABELS = {"shape_change": "Rest shape change", "solution": "Scalar solution", "velocity": "Speed", "pressure": "Pressure",
                   "temperature": "Temperature", "displacement": "Displacement magnitude",
                   "von_mises": "Von Mises stress", "auxiliary": "Auxiliary field",
                   "solution_gradient": "Gradient magnitude", "pressure_gradient": "Pressure gradient",
@@ -117,10 +117,20 @@ def _result_frame(node):
         index = len(entries)-1
     at_time, path = entries[index]
     volume = _volume_file(path, index)
+    if sim in _OPT:
+        report = _read_json(_folder(node) / "output" / "optimization.json")
+        for f in (Path(path), Path(volume)):
+            if _fit_hash(f) != report["files"][f.name]:
+                raise hou.NodeError(f"{f.name} changed after validation.")
     mesh = read_mesh_cached(volume)
     data = dict(mesh["point_data"])
     if primary not in data or not len(mesh["points"]) or not np.isfinite(mesh["points"]).all():
         raise hou.NodeError(f"Missing {primary} or invalid result coordinates at step {index}.")
+    if sim == "fit_shape":
+        initial = Path(_volume_file(entries[0][1], 0))
+        if _fit_hash(initial) != report["files"][initial.name]:
+            raise hou.NodeError("The initial shape changed after validation.")
+        data["shape_change"] = mesh["points"] - read_mesh_cached(str(initial))["points"]
     if sim == "electric" and "solution_gradient" in data:
         data["electric_field"] = -data["solution_gradient"]
     if sim in _FLOW:
@@ -146,6 +156,8 @@ def _result_frame(node):
 
 def _display_label(sim, field):
     if field == "solution":
+        if sim in _OPT:
+            return "Displacement"
         return {"electric": "Electric potential", "diffusion": "Diffusion field",
                 "helmholtz": "Helmholtz solution", "biharmonic": "Biharmonic solution"
                 }.get(sim, "Scalar solution")
@@ -157,10 +169,12 @@ def result_menu(kwargs):
     items = ["auto", "Primary Field"]
     try:
         folder = _folder(node)
-        data = _read_json(folder / "input" / "params.json")
-        fields = data["output"]["paraview"]["fields"]
         sim = _read_json(folder / "input" / _RECORD)["simulation"]
+        data = _read_json(folder / "input" / ("state.json" if sim in _OPT else "params.json"))
+        fields = data["output"]["paraview"]["fields"]
         items[1] = "Primary · " + _display_label(sim, primary_field(sim))
+        if sim == "fit_shape":
+            fields.append("shape_change")
         if data["materials"]["type"] == "Electrostatics" and "solution_gradient" in fields:
             fields.append("electric_field")
         for name in fields:
@@ -184,8 +198,8 @@ def cook_results(sop):
             raise hou.NodeError("The result has no visible exterior faces.")
         ids, indices = np.unique(faces.ravel(), return_inverse=True)
         xyz = mesh["points"][ids]
-        if sim == "thermo" and node.evalParm("deform") and "displacement" in data:
-            xyz += node.evalParm("deform_scale") * data["displacement"][ids]
+        if sim in (*_OPT, "thermo") and node.evalParm("deform"):
+            xyz += node.evalParm("deform_scale") * data["solution" if sim in _OPT else "displacement"][ids]
         geo.createPoints(np.ascontiguousarray(xyz, dtype=np.float64))
         geo.createPolygons(indices.reshape(faces.shape)[:, ::-1].tolist())
         for key, array in data.items():
@@ -203,10 +217,16 @@ def cook_results(sop):
         _set_float_values(geo, "Cd", colors)
         _set_float_values(geo, "field_value", values[ids])
         for attr, value in (("field_name", name), ("field_min", float(values.min())),
-                            ("field_max", float(values.max())), ("time", float(at_time)),
+                            ("field_max", float(values.max())),
                             ("step", step), ("simulation", sim),
                             ("field_dimension", 3 if "tet" in mesh["cells"] or "hex" in mesh["cells"] else 2)):
             _detail(geo, attr, value)
+        if sim in _OPT:
+            row = _read_json(_folder(node) / "output" / "optimization.json")["history"][step]
+            for key, value in row.items():
+                _detail(geo, "fit_" + key, value)
+        else:
+            _detail(geo, "time", float(at_time))
     except _RESULTS_ERRORS as exc:
         raise hou.NodeError(str(exc)) from exc
 
@@ -222,9 +242,15 @@ def field_readout(node):
     sim = geo.attribValue("simulation")
     name = _display_label(sim, field)
     if geo.findPointAttrib(field).size() == 3 and node.evalParm("component") != "auto":
-        name = field.replace("_", " ").title() + " " + node.evalParm("component").upper()
+        label = name if sim in _OPT else field.replace("_", " ").title()
+        name = label + " " + node.evalParm("component").upper()
+    if sim in _OPT:
+        progress = (f"Iteration {geo.attribValue('step')}   ·   E = {geo.attribValue('fit_E'):.7g}"
+                    f"\nRMS error   {geo.attribValue('fit_rms'):.5g}")
+    else:
+        progress = f"Step {geo.attribValue('step')}  ·  t = {geo.attribValue('time'):.6g}"
     return (f"{_PROBLEMS[sim][1]}  ·  {name}\n"
-            f"Step {geo.attribValue('step')}  ·  t = {geo.attribValue('time'):.6g}\n"
+            f"{progress}\n"
             f"Full field   {geo.attribValue('field_min'):.6g}  to  {geo.attribValue('field_max'):.6g}")
 
 
@@ -256,11 +282,16 @@ def view_results(kwargs):
         node.setDisplayFlag(True)
         node.parm("result_mode").set(geo.attribValue("simulation"))
         node.parm("result_dimension").set(geo.attribValue("field_dimension"))
+        if sim in _OPT:
+            node.parm("fit_report").set(_fit_summary(node))
         text = field_readout(node)
         node.parm("result_report").set(text)
         _status(text)
         return True
     except _RESULTS_ERRORS as exc:
+        if node.evalParm("result_mode") in _OPT:
+            node.parm("fit_report").set("Optimization could not be verified.")
+            node.parm("view_results").set(0)
         node.parm("result_report").set(_diagnostic(exc))
         _message(str(exc))
         return False

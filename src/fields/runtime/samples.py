@@ -36,8 +36,11 @@ def export_samples(kwargs):
     try:
         clear_caches()
         _input_digest.cache_clear()
-        _, mesh, data, name, values, step, at_time = _result_frame(node)
+        sim, mesh, data, name, values, step, at_time = _result_frame(node)
         header, arrays = _sample_columns(mesh, data, name, values, node.evalParm("component"))
+        if sim in _OPT:
+            header[1:3] = ["iteration", "E"]
+            at_time = _read_json(_folder(node) / "output" / "optimization.json")["history"][step]["E"]
         path, stream = _new_sample_file(_folder(node) / "exports", step)
         try:
             with stream:
@@ -52,7 +55,8 @@ def export_samples(kwargs):
             # Only remove the incomplete CSV we just created exclusively.
             path.unlink(missing_ok=True)
             raise
-        text = f"{len(values):,} samples  ·  {name}  ·  step {step}\n{path}"
+        label = "iteration" if sim in _OPT else "step"
+        text = f"{len(values):,} samples  ·  {name}  ·  {label} {step}\n{path}"
         node.parm("csv_status").set(text)
         _status(text)
         return str(path)

@@ -16,8 +16,9 @@ These are HDAs necessary to run a GUI for polyfem preprocessing and postprocessi
 
 [**PolyFEM Fields & Flow**](docs/fields.md) runs Laplace / Poisson, diffusion,
 electrostatics, Helmholtz, biharmonic, Stokes, Navier–Stokes and thermoelastic
-problems. Create it at object level and try the built-in channel or cube.
-The node displays its own results and can open them in Read PVD.
+problems. It can also fit Young’s modulus from displacement measurements
+and optimize a selected boundary’s rest shape. Try the [solved examples](docs/fields.md#optimization)
+or start with the built-in channel or cube. View results here or in Read PVD.
 
 The `.hdanc` files are what you install (see Setup). They are **built from
 `src/`**, which is the source of truth -- Python modules, VEX, and the

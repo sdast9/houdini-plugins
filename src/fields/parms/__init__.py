@@ -58,6 +58,11 @@ def _only(*modes):
 
 SCALARS = ("laplace", "diffusion", "electric", "helmholtz")
 FLOW = ("stokes", "navier")
+OPT = ("fit_material", "fit_shape")
+HIDE_OPT = "{ simulation == fit_material } { simulation == fit_shape }"
+SAVED_OPT = "{ result_mode != fit_material result_mode != fit_shape }"
+MARKERS = "{ simulation == fit_material measure_source == points }"
+ONLY_MARKERS = "{ simulation != fit_material } { measure_source != points }"
 TRANSIENT = "{ simulation != diffusion transient == 0 } " + _only("diffusion", "thermo", *FLOW)
 FORMULA = ("Enter a number or a PolyFEM formula. Use x, y, z in mesh coordinates and t during "
            "transient solves. Use ^ for powers. Leave Z at zero on an XY domain.")
@@ -83,12 +88,17 @@ def _main():
                     "Check Setup lists boundary coverage and warnings.", "2-8",
                     "Last check or write. Review the facet counts before running."))
     _add(tab, hou.SeparatorParmTemplate("sep_run"))
-    _add(tab, _button("run_background", "Run Background", "run_background",
+    _add(tab, _button("run_background", "Run Background", "launch_field_background",
                       "Check, write and run PolyFEM while keeping Houdini responsive.", True))
-    _add(tab, _button("run_terminal", "Run Terminal", "write_params",
+    _add(tab, _button("run_terminal", "Run Terminal", "launch_field_terminal",
                       "Run with the existing PolyFEM terminal launcher and keep the terminal log."))
     _add(tab, _info("run_status", "Run Status", "Ready", "1-4",
-                    "Progress and exit status from PolyFEM. Show Log displays recent messages."))
+                    "Progress and exit status from PolyFEM. Show Log displays recent messages."), HIDE_OPT)
+    fit_status = hou.StringParmTemplate("fit_status", "Run Status", 1,
+        default_expression=("hou.pwd().hdaModule().fit_run_status(hou.pwd())",),
+        default_expression_language=(hou.scriptLanguage.Python,), tags={"editor": "1", "editorlines": "1-4"},
+        help="An exit status of zero allows review. Open Results to check the residual and final model.")
+    _add(tab, fit_status, _only(*OPT), "{ working_dir != __polyfem_read_only__ }")
     _add(tab, _button("stop_run", "Stop", "stop_run",
                       "Stop the identified solver process for this folder. Completed frames remain on disk.", True))
     _add(tab, _button("show_log", "Show Log", "show_log", "Read the last 60 lines here.", True))
@@ -97,8 +107,8 @@ def _main():
     _add(tab, _button("show_results", "Open Results", "view_results",
                       "Display the completed field here. Use Results to change the step, field or cutaway.", True))
     _add(tab, _button("open_results", "Read PVD", "open_read_pvd",
-                      "Use a separate Read PVD 1.0 node for inspection and export. The scalar field is named solution."))
-    _add(tab, _info("result_report", "Last View", "No results opened.", "1-3",
+                      "Inspect results in a separate Read PVD node. For optimization the PVD index is the iteration."))
+    _add(tab, _info("result_report", "Last View", "No results opened.", "1-4",
                     "Field and full-domain range at the last Open Results click. Live values are detail attributes."))
     return tab
 
@@ -134,7 +144,12 @@ def _mesh():
                     "2D   Triangles or quads in XY at Z = 0\n3D   Tetrahedra or hexahedra\n"
                     "Use one cell family. Set boundary values on Sidesets.\n"
                     "Blue, orange and green mark sidesets 1, 2 and 3. Gray is unassigned.", "3-5",
-                    "Use Check Setup for counts and Gmsh physical groups."))
+                    "Use Check Setup for counts and Gmsh physical groups."), HIDE_OPT)
+    _add(tab, _info("fit_mesh_guide", "Mesh Guide",
+                    "Use triangles in XY or tetrahedra.\n"
+                    "Each point must be distinct.\n"
+                    "Only solver copies can be subdivided.", "3-4",
+                    "The solver uses linear elements. Check Setup reports changes to the interior."), _only(*OPT))
     return tab
 
 
@@ -173,6 +188,62 @@ def _physics():
         _add(tab, _number(name, label, default, help, lo, hi), _only("thermo"))
     _add(tab, _text("heat_rhs", "Thermal RHS", "0", "Temperature-space RHS. Use a negative value to add heat. " + FORMULA),
          _only("thermo"))
+    _add(tab, _menu("measure_source", "Match", (("surface", "Uniform Sideset Displacement"),
+                    ("points", "Measured Points · CSV")),
+                    "Fit one signed component over a sideset, or full vectors at measured mesh points."),
+         _only("fit_material"))
+    _add(tab, _number("fit_E", "Initial Young’s Modulus", 60.,
+                      "Positive initial guess. The optimizer changes one uniform modulus using exp(x) times this value.",
+                      0., 200.), _only("fit_material"))
+    _add(tab, _number("shape_E", "Young’s Modulus", 100.,
+                      "Fixed positive modulus. Only the selected rest coordinates are varied.", 0., 200.),
+         _only("fit_shape"))
+    _add(tab, _number("fit_nu", "Poisson Ratio", 0.,
+                      "Held fixed. Enter a ratio greater than −1 and less than 0.5.", 0., .49), _only(*OPT))
+    _add(tab, hou.StringParmTemplate("measurement_csv", "Measurements", 1,
+         string_type=hou.stringParmType.FileReference, file_type=hou.fileType.Any,
+         tags={"filechooser_mode": "read", "filechooser_pattern": "*.csv"},
+         help="Use the template for this mesh. Enter displacement components in mesh units. Keep reference "
+              "coordinates and point numbers unchanged. Each measured point has equal weight."), ONLY_MARKERS)
+    _add(tab, _button("make_measurements", "Save Measurement Template", "measurement_template",
+                      "Write rest coordinates and zero-based point IDs to a new measurements CSV in the working "
+                      "folder. The Measurements field points at this new file."), ONLY_MARKERS)
+    _add(tab, _info("marker_guide", "Point Data",
+                    "Fill in ux, uy, uz for measured points.\n"
+                    "In 2D use ux, uy and leave uz blank.\n"
+                    "Skip unmeasured points and supports.\n"
+                    "Keep point IDs and rest x, y, z intact.", "4-5",
+                    "Use displacements in the same mesh-local axes as the source. Delete unused rows or leave "
+                    "their displacement columns empty. Do not use deformed positions."), ONLY_MARKERS)
+    axes = (("x", "X"), ("y", "Y"), ("z", "Z"))
+    _add(tab, _menu("fit_axis", "Measure Displacement", axes,
+                    "Compare this signed component over all of the measured edges or faces. Use X or Y in 2D."),
+         _only(*OPT) + " " + MARKERS)
+    for mode, parm, value in (("fit_material", "fit_target", .01), ("fit_shape", "shape_target", .011)):
+        _add(tab, _number(parm, "Target Displacement", value,
+                          "Uniform nonzero target in mesh length units. This is displacement under the load, "
+                          "not the final position. Its sign must reflect the expected response.", -.02, .02),
+             _only(mode) + " " + MARKERS)
+    _add(tab, _menu("move_axis", "Move Rest Points Along", axes,
+                    "The measured boundary points can each move in this direction. Other points remain fixed "
+                    "in the rest mesh. A different measurement component may be selected."), _only("fit_shape"))
+    _add(tab, hou.IntParmTemplate("fit_iterations", "Max Iterations", 1, default_value=(80,),
+         min=1, max=200, min_is_strict=True, help="Native L-BFGS cap. Each saved iterate writes a full volume."),
+         _only(*OPT))
+    _add(tab, _info("fit_guide", "Example",
+                    "Unit cube, unit traction, ν = 0.\n"
+                    "At Max X, Ux = 1 / E.\n"
+                    "Fit Ux = 0.01 starting at E = 60.\n"
+                    "Expect E = 100.", "4-5",
+                    "Single material, static linear elasticity. An independent linear estimate checks the final fit."),
+         _only("fit_material") + " " + MARKERS)
+    _add(tab, _info("shape_guide", "Example",
+                    "The loaded end moves along X.\n"
+                    "Target Ux = 0.011 at Max X.\n"
+                    "Expect a rest length near 1.1.\n"
+                    "Check mesh quality and RMS error.", "4-5",
+                    "Unregularized shape optimization. The solution can be nonunique or distort elements."),
+         _only("fit_shape"))
     return tab
 
 
@@ -195,6 +266,9 @@ def _sidesets():
                     "Channel applies a parabolic inlet at Min X, zero traction at Max X and no slip elsewhere. "
                     "Simple shear prescribes a linear X velocity on all faces."), custom + _only(*FLOW))
     _add(tab, _text("speed", "Peak X Velocity", "1", FORMULA), custom + _only(*FLOW))
+    _add(tab, _number("fit_load", "Max X · Traction", (1., 0., 0.),
+                      "Min X is fixed. Max X carries this force per unit area and is the surface target. "
+                      "Use zero Z in 2D. Other boundaries are free.", -2., 2.), custom + _only(*OPT))
     _add(tab, _button("edit_boundaries", "Edit as Sidesets", "edit_boundaries",
                       "Populate Custom Sidesets from the current example for further editing."), custom)
     multi = hou.FolderParmTemplate("sidesets", "Sidesets", folder_type=hou.folderType.MultiparmBlock,
@@ -235,6 +309,15 @@ def _sidesets():
     _add(multi, _menu("support#", "Support", (("free", "Free"), ("fixed", "Fixed"), ("move", "Displacement")),
                       "Mechanical constraint on these same faces."), _only("thermo"))
     _add(multi, _text("motion#", "Displacement", XYZ, FORMULA), _only("thermo") + " { support# != move }")
+    _add(multi, _menu("fit_bc#", "Mechanical", (("free", "Free"), ("fixed", "Fixed"),
+                      ("traction", "Applied Traction")), "Clamp all components, apply a load, or leave free."),
+         _only(*OPT))
+    _add(multi, _number("traction#", "Traction", (1., 0., 0.),
+                        "Constant applied force per unit area in mesh axes. Use zero Z in 2D.", -2., 2.),
+         _only(*OPT) + " { fit_bc# != traction }")
+    _add(multi, hou.ToggleParmTemplate("measure#", "Measure Displacement Here", default_value=False,
+         help="Mark exactly one sideset. For shape optimization these same nodes can move in the rest mesh."),
+         _only(*OPT) + " " + MARKERS, "{ fit_bc# == fixed measure# == 0 }")
     _add(tab, multi, "{ boundary_setup != custom }")
     _add(tab, _button("preview", "Show Boundaries", "refresh_mesh",
                       "Highlight all active sidesets and return to the setup view."))
@@ -264,27 +347,43 @@ def _results():
                       "Read the completed run and update the range summary. No solver is launched.", True))
     _add(tab, _button("back_to_setup", "Show Boundaries", "refresh_mesh",
                       "Return to the setup view while keeping the saved results."))
+    _add(tab, _info("fit_report", "Final Fit", "Open Results to inspect the final fit and residual.", "4-6",
+                    "Final model and root mean square displacement error, independent of the selected iteration."),
+         SAVED_OPT)
     live = hou.StringParmTemplate("live_field", "Displayed Field", 1,
         default_expression=("hou.pwd().hdaModule().field_readout(hou.pwd())",),
         default_expression_language=(hou.scriptLanguage.Python,),
         tags={"editor": "1", "editorlines": "3-4"},
-        help="Current field, full-domain range and displayed time. Low values are blue and high values orange.")
+        help="Current field, full-domain range and displayed time or iteration. Low values are blue and high values orange.")
     _add(tab, live, "{ view_results == 0 }", "{ working_dir != __polyfem_read_only__ }")
+    _add(tab, _button("show_fit_history", "Fit History", "show_fit_history",
+                      "Plot a metric against the iteration index. Click to show the corresponding iterate.", True),
+         SAVED_OPT)
+    _add(tab, _button("export_fit", "Save Fitted Model", "export_fit",
+                      "Save the final rest mesh on its original topology, sidesets, forward params.json "
+                      "and iteration history in a new exports folder. The displayed step does not change the export."),
+         SAVED_OPT)
+    _add(tab, _info("fit_export_status", "Saved Model", "", "1-3",
+                    "Run the saved params.json with the standard forward solver to check the result."),
+         SAVED_OPT + ' { fit_export_status == "" }')
     _add(tab, _menu("frame_mode", "Show Step", (("last", "Last Step"), ("step", "Choose Step"),
-                    ("playbar", "Houdini Playbar")), "Show the final step, a specific step or one step per Houdini frame."))
+                    ("playbar", "Houdini Playbar")), "Show a time step or optimization iteration. Step zero is the initial state."))
     _add(tab, hou.IntParmTemplate("result_step", "Step", 1, default_value=(0,), min=0, max=100,
          help="Step zero is the initial state."), "{ frame_mode != step }")
     _add(tab, hou.IntParmTemplate("start_frame", "First Frame", 1, default_value=(1,),
          help="Map this frame to step zero. Outside the sequence, hold the closest step."), "{ frame_mode != playbar }")
-    field = _text("result_field", "Color Field", "auto", "Choose a field from the saved run. Primary follows its physics.")
+    field = _text("result_field", "Color Field", "auto", "Choose a field from the saved run. For shape optimization, compare motion of the rest mesh "
+                  "with displacement under the applied load.")
     field.setItemGeneratorScript("hou.phm().result_menu(kwargs)")
     field.setItemGeneratorScriptLanguage(hou.scriptLanguage.Python)
     _add(tab, field)
     _add(tab, _menu("component", "Vector Display", (("auto", "Magnitude"), ("x", "X"), ("y", "Y"), ("z", "Z")),
                     "Vectors default to magnitude. Scalar values retain their sign. "
                     "Tensor gradients use the norm across all stored entries."),
-         "{ result_field == auto result_mode != stokes result_mode != navier } "
-         "{ result_field == solution } { result_field == pressure } { result_field == temperature } "
+         "{ result_field == auto result_mode != stokes result_mode != navier "
+         "result_mode != fit_material result_mode != fit_shape } "
+         "{ result_field == solution result_mode != fit_material result_mode != fit_shape } "
+         "{ result_field == pressure } { result_field == temperature } "
          "{ result_field == auxiliary } { result_field == von_mises } "
          "{ result_field == solution_gradient result_mode == stokes } "
          "{ result_field == solution_gradient result_mode == navier }")
@@ -308,11 +407,11 @@ def _results():
          "{ result_dimension == 2 }")
     _add(tab, _number("cut_position", "Cut Position", 0.5,
                       "Relative position along the chosen axis. Whole cells are retained by their centers."), "{ result_dimension == 2 } { section == none } { section == auto result_mode != biharmonic }")
-    _add(tab, hou.ToggleParmTemplate("deform", "Show Thermal Displacement", default_value=False,
-         help="Move points only for a thermoelastic displacement field. Other fields never deform the geometry."),
-         "{ result_mode != thermo }")
+    _add(tab, hou.ToggleParmTemplate("deform", "Show Displacement", default_value=False,
+         help="Add the displacement field for visualization. Shape iterations already display the current rest mesh."),
+         "{ result_mode != thermo result_mode != fit_material result_mode != fit_shape }")
     _add(tab, _number("deform_scale", "Displacement Scale", 1., "Visual exaggeration only. The original vector remains available.", 0., 100.),
-         "{ result_mode != thermo } { deform == 0 }")
+         "{ result_mode != thermo result_mode != fit_material result_mode != fit_shape } { deform == 0 }")
     _add(tab, hou.SeparatorParmTemplate("sep_csv"))
     _add(tab, _button("export_csv", "Export Step CSV", "export_samples",
                       "Write all VTU samples at the selected step under exports/. Includes original coordinates, "
@@ -332,12 +431,18 @@ def _output():
     _add(tab, hou.ToggleParmTemplate("write_log", "Save Solver Log", default_value=True,
          help="Write output/log.txt with PolyFEM's own logger. Background console output is kept separately."))
     _add(tab, hou.ToggleParmTemplate("gradients", "Export Gradients", default_value=True,
-         help="Include field gradients in the VTUs. For electrostatics Open Results computes E = −grad φ."))
+         help="Include field gradients in the VTUs. For electrostatics Open Results computes E = −grad φ."), HIDE_OPT)
     _add(tab, _info("output_guide", "Files",
                     "input/   params.json, domain.msh, sidesets.txt, fields.json\n"
                     "output/   VTU fields, VTM blocks, solver manifest, log\n"
                     "Open Results creates a one-frame PVD for steady cases.", "3-5",
-                    "Outputs use VTK XML and Eigen SparseLU. All paths within params.json are relative."))
+                    "Outputs use VTK XML and Eigen SparseLU. All paths within params.json are relative."), HIDE_OPT)
+    _add(tab, _info("fit_files", "Files",
+                    "Inputs   params.json and state.json\n"
+                    "Output   variables.txt and VTK files\n"
+                    "Open Results checks each iteration.\n"
+                    "Save Fitted Model exports a new case.", "4-6",
+                    "Use an optimization-enabled build. The generated optimizer runs with --ns."), _only(*OPT))
     return tab
 
 
@@ -347,7 +452,8 @@ def templates():
                  (("laplace", "Laplace / Poisson"), ("diffusion", "Diffusion · Transient"),
                   ("electric", "Electrostatics"), ("helmholtz", "Helmholtz"),
                   ("biharmonic", "Biharmonic"), ("stokes", "Stokes Flow"),
-                  ("navier", "Navier–Stokes Flow"), ("thermo", "Thermoelasticity")),
+                  ("navier", "Navier–Stokes Flow"), ("thermo", "Thermoelasticity"),
+                  ("fit_material", "Optimize · Fit Young’s Modulus"), ("fit_shape", "Optimize · Rest Shape")),
                  "Choose the physical problem. Example mesh and boundary conditions adapt automatically."))
     group.append(hou.MenuParmTemplate("view_results", "Viewport", ("setup", "result"),
                  ("Boundary Preview", "Saved Results"), default_value=0,

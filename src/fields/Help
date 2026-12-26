@@ -3,9 +3,9 @@
 #type: node
 #context: obj
 #internal: stevenabramowitch::dev::PolyFEMFields::1.0
-#tags: polyfem, fields, fluids, simulation, heat, electrostatics
+#tags: polyfem, fields, fluids, simulation, heat, electrostatics, optimization, inverse
 
-"""Solves scalar fields, incompressible flow and thermoelasticity on a 2D or 3D mesh and colors the result in Houdini."""
+"""Solves field, flow and thermoelastic problems. Fits stiffness or optimizes a solid's rest shape from displacement data."""
 
 == Quick start ==
 
@@ -24,11 +24,27 @@
 * __Helmholtz__ uses a real wave number. Resolve the wavelength with the mesh and avoid resonance.
 * __Biharmonic__ uses a mixed formulation with a primary and an auxiliary field. Prescribe the primary value over the entire boundary. A cutaway reveals the interior.
 * __Stokes Flow__ and __Navier–Stokes Flow__ use quadratic velocity and linear pressure. Choose a channel or simple shear on __Sidesets__. __Time__ enables transient flow. Steady Navier–Stokes uses a unit coefficient on convection. Changing __Density__ does not scale this term.
-* __Thermoelasticity__ solves temperature and displacement in a Neo-Hookean solid. Give the solid a support and a prescribed temperature. Turn on __Show Thermal Displacement__ to see expansion.
+* __Thermoelasticity__ solves temperature and displacement in a Neo-Hookean solid. Give the solid a support and a prescribed temperature. Turn on __Show Displacement__ to see expansion.
+* __Optimize · Fit Young’s Modulus__ estimates a uniform stiffness from a signed surface displacement or measured point vectors.
+* __Optimize · Rest Shape__ moves selected points on the unloaded boundary to match displacement under load.
+
+== Optimization ==
+
+Choose a fork build with `POLYFEM_WITH_OPTIMIZATION=ON`. Both options use native adjoints and L-BFGS on one static, homogeneous, linearly elastic material. Use linear triangles or tetrahedra with distinct point coordinates. Loads are constant tractions in mesh axes. Keep length, traction and modulus units consistent. Poisson ratio stays fixed.
+
+# Leave __Example Boundaries__ on to fix Min X and apply a unit traction at Max X. Or use __Edit as Sidesets__, add fixed supports and tractions and mark one free or loaded row with __Measure Displacement Here__. For shape changes this row must share no points with the supports.
+# For __Fit Young’s Modulus__, try the default cube with initial E = 60, Poisson ratio 0 and target X displacement 0.01. Expect E near 100. For __Rest Shape__, try E = 100 and target 0.011. Expect a rest length near 1.1. The target is a displacement under load.
+# For point measurements, choose __Physics__ > __Match__ > __Measured Points · CSV__ and press __Save Measurement Template__. Keep the zero-based point numbers and rest coordinates. Enter ux, uy and uz in mesh units. In 2D leave uz blank or zero. Leave all displacement columns empty on supports and unmeasured points. The CSV selects the measured nodes.
+# Use __Check Setup__, __Run Background__ and __Open Results__. For a surface objective the input copy may gain interior points in cells with multiple exterior facets. Original boundary facets and point numbers stay fixed during preparation.
+# Open __Results__ > __Fit History__ to plot the error and inspect an iteration by clicking the curve. A step here means an optimization iteration. Step 0 shows the starting guess. __Final Fit__ always reports the last iteration. Inspect the RMS error even after a successful exit.
+# __Rest Shape Change__ colors the difference between current and initial unloaded positions. __Displacement__ shows motion under the load. __Show Displacement__ adds that motion for display only.
+# __Save Fitted Model__ writes the final forward case on the original connectivity, plus history.csv and fit.json in a new exports folder. The original model stays unchanged.
+
+The optimizer uses `--ns` on its generated configuration because the fork checks the objectives separately. Its output requires a successful solver exit. Check __Show Log__ for failed line searches or iteration limits. Try smaller shape changes if cells become distorted. A good fit can be nonunique. Check the mesh, loading, residuals and an independent forward solve before drawing physical conclusions.
 
 == Mesh and sidesets ==
 
-Choose a Gmsh file or a cooked SOP for your own domain. Use one linear cell family and one uniform material. Planar meshes use triangles or quads in XY at Z = 0. Volumes use tetrahedra or hexahedra. Bake any object transforms into the source SOP first. Choose consistent units for length, time, mass and temperature.
+Choose a Gmsh file or a cooked SOP for your own domain. Use one linear cell family and one uniform material. Forward solves support triangles or quads in XY at Z = 0 and tetrahedra or hexahedra in 3D. Optimization needs triangles or tetrahedra. Bake any object transforms into the source SOP first. Choose consistent units for length, time, mass and temperature.
 
 __Edit as Sidesets__ copies the example into editable rows. Select by coordinate limit, Gmsh physical tag, SOP point group, box or individual boundary numbers. For interactive selection choose __Face / Edge Numbers__, press __Pick Faces / Edges__, select boundary primitives and press Enter. Repick after changing connectivity. The wide 2D edge guides are for picking only.
 
@@ -46,7 +62,7 @@ __Show Vector Arrows__ overlays the selected vector. With a scalar field it uses
 
 __Export Step CSV__ writes all samples of the selected step to `exports/`. The file includes original coordinates and raw fields, including points hidden by a cut. Coincident samples remain separate.
 
-__Read PVD__ opens a separate reader for more tools. For a steady solve either button creates a one-frame `fields.pvd` beside the solver files. Keep each run's `input` and `output` directories together. A repeat run automatically uses a numbered directory. Point __Working Directory__ at an earlier run to reopen it.
+__Read PVD__ opens a separate reader for more tools. For a steady forward solve either button creates a one-frame `fields.pvd` beside the solver files. Optimization creates one frame per iteration. Keep each run's `input` and `output` directories together. A repeat run automatically uses a numbered directory. Point __Working Directory__ at an earlier run to reopen it.
 
 If a run fails, use __Show Log__ or __Open Log__. Review the mesh, sidesets, units, initial state and expressions before increasing resolution. A completed solve alone does not establish mesh convergence or physical accuracy.
 

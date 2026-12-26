@@ -15,8 +15,9 @@ old definitions; installed-library state should be checked in Houdini.
 
 [**PolyFEM Fields & Flow**](fields.md) runs Laplace / Poisson, diffusion,
 electrostatics, Helmholtz, biharmonic, Stokes, Navier–Stokes and thermoelastic
-problems. Create it at object level and try the built-in channel or cube.
-The node displays its own results and can open them in Read PVD.
+problems. It can also fit Young’s modulus from displacement measurements
+and optimize a selected boundary’s rest shape. See the [companion guide](fields.md)
+for solved examples, CSV measurements, iteration plots and forward export.
 
 Design notes: [SPEC_per_element_materials.md](per-element-materials.md) —
 fiber models, composites, and per-element material data. **Implemented**

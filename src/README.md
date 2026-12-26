@@ -59,7 +59,10 @@ adapt to the selected problem. [The runtime manifest](fields/runtime_manifest.py
 embeds the shared mesh readers, SOP mesh checks and PolyFEM launcher with the
 companion's own mesh, sideset, physics, run and display code. A normal solve
 needs the Fields library and the fork's binary. Read PVD is optional.
-See [the guide](../docs/fields.md) and [solver checks](../tests/test_fields_hda.py).
+See [the guide](../docs/fields.md), [forward checks](../tests/test_fields_hda.py)
+and [native optimization checks](../tests/test_optimization_hda.py). Both
+[the forward example builder](fields/example_scene.py) and [the optimization
+example builder](fields/optimization_scene.py) run under hython in a new folder.
 
 ## Read PVD
 

@@ -1,6 +1,7 @@
 """Boundary authoring. The same disjoint exterior facets feed preview and export."""
 
 _FLOW = ("stokes", "navier")
+_OPT = ("fit_material", "fit_shape")
 _AXES = ("xmin", "xmax", "ymin", "ymax", "zmin", "zmax")
 _SIDE_COLORS = ((0.05, 0.46, 0.91), (1.0, 0.32, 0.07), (0.13, 0.67, 0.53),
                 (0.71, 0.36, 0.89), (0.96, 0.71, 0.14), (0.19, 0.75, 0.90))
@@ -17,6 +18,12 @@ def _profile(axis, lo, hi):
 
 def _presets(node, mesh):
     sim = node.evalParm("simulation")
+    if sim in _OPT:
+        name = ("Loaded end" if sim == "fit_material" and node.evalParm("measure_source") == "points"
+                else "Measured end")
+        return [dict(side_name="Fixed end", region="xmin", fit_bc="fixed", measure=0),
+                dict(side_name=name, region="xmax", fit_bc="traction", measure=1,
+                     traction=node.parmTuple("fit_load").eval())]
     if sim == "biharmonic":
         return [dict(side_name="Perimeter", region="all", scalar_bc="value", value="0")]
     if sim == "thermo":
@@ -49,9 +56,9 @@ def _side_rows(node, mesh):
             continue
         row = {"index": i}
         for key in ("side_name", "region", "tag", "group", "faces", "scalar_bc", "value",
-                    "flow_bc", "temp_bc", "temperature", "support"):
+                    "flow_bc", "temp_bc", "temperature", "support", "fit_bc", "measure"):
             row[key] = node.evalParm(f"{key}{i}")
-        for key in ("box_min", "box_max", "velocity", "motion"):
+        for key in ("box_min", "box_max", "velocity", "motion", "traction"):
             row[key] = node.parmTuple(f"{key}{i}").eval()
         rows.append(row)
     return rows

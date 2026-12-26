@@ -85,6 +85,15 @@ def _summary(node, plan):
     lines = [f"{_PROBLEMS[sim][1]}  ·  {mesh['dim']}D  ·  {span}",
              f"{len(mesh['points']):,} points  ·  {len(mesh['cells']):,} {mesh['kind']} cells\n"
              f"{len(mesh['facets']):,} boundary facets"]
+    if sim in _OPT:
+        fit = plan["fit"]
+        label = "Initial" if sim == "fit_material" else "Fixed"
+        lines.append(f"{label} E = {fit['E']:.6g}  ·  ν = {fit['nu']:.6g}")
+        if fit["marker_count"]:
+            count = fit["marker_count"]
+            lines.append(f"{count} measured point{'s' if count != 1 else ''}  ·  RMS |u| = {fit['target']:.6g}")
+        else:
+            lines.append(f"Target U{'xyz'[fit['axis']]} = {fit['target']:.6g} on #{fit['surface']}")
     for row in plan["rows"]:
         lines.append(f"#{row['id']}  {row['side_name']}  ·  {row['count']:,} facets")
     lines.extend(_boundary_sources(mesh))
@@ -152,6 +161,14 @@ def _write_inputs(stage, plan):
     record = {"schema": "polyfem.fields.1", "simulation": plan["simulation"],
               "dimension": plan["mesh"]["dim"], "cells": plan["mesh"]["kind"],
               "sidesets": plan["rows"], "params_sha256": _digest_file(params)}
+    if "fit" in plan:
+        record["fit"] = plan["fit"]
+        (stage / "state.json").write_text(json.dumps(plan["state"], allow_nan=False, indent=2) + "\n",
+                                          encoding="utf-8")
+        if plan["fit"]["marker_count"]:
+            _write_markers(stage, plan["markers"], plan["mesh"]["dim"])
+        if plan["fit"]["subdivided"]:
+            write_domain(plan["original"], stage, plan["ids"], filename="original.msh")
     (stage / _RECORD).write_text(json.dumps(record, ensure_ascii=False, allow_nan=False,
                                             indent=2) + "\n", encoding="utf-8")
 
@@ -221,6 +238,8 @@ def _prepare_inputs(parent, purpose):
         parent.parm("result_mode").set(plan["simulation"])
         parent.parm("result_dimension").set(plan["mesh"]["dim"])
         parent.parm("result_report").set("Choose Open Results after the solver finishes.")
+        parent.parm("fit_report").set("Open Results to inspect the final fit and residual.")
+        parent.parm("fit_export_status").set("")
         _report(parent, _summary(parent, plan) + f"\nInputs  ·  {params}")
         _set_run_status(parent, f"Inputs ready in {params.parent}")
         return str(params)
@@ -240,6 +259,8 @@ def _result_context(node, make_collection=False):
     record = _read_json(src / _RECORD)
     if not isinstance(record, dict) or record.get("schema") != "polyfem.fields.1":
         raise hou.NodeError("Choose a Fields & Flow run folder, or run the simulation first.")
+    if record.get("simulation") in _OPT:
+        return _optimization_context(src, out, record, make_collection)
     manifest = _read_json(out / "run-manifest.json") or {}
     if (not isinstance(manifest, dict) or not isinstance(manifest.get("completion"), dict)
             or manifest["completion"].get("status") != "completed"):

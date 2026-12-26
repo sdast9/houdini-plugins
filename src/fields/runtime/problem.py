@@ -12,6 +12,8 @@ _PROBLEMS = {
     "stokes": ("Stokes", "Stokes flow", "velocity"),
     "navier": ("NavierStokes", "Navier–Stokes flow", "velocity"),
     "thermo": ("ThermoElasticity", "Thermoelasticity", "temperature"),
+    "fit_material": ("LinearElasticity", "Fit Young’s modulus", "solution"),
+    "fit_shape": ("LinearElasticity", "Optimize rest shape", "solution"),
 }
 _UNARY = frozenset("sin cos tan asin acos atan sinh cosh tanh exp ln log log10 sqrt abs ceil floor".split())
 _BINARY = frozenset(("atan2", "pow", "min", "max"))
@@ -103,7 +105,7 @@ def _check_anchors(mesh, ids, fixed, sim):
         points = mesh["facets"][np.isin(ids, prescribed), 0]
         missing = np.setdiff1d(roots, labels[points])
         if len(missing):
-            kind = ("temperature" if space == 1 else "displacement" if sim == "thermo"
+            kind = ("temperature" if space == 1 else "displacement" if sim in ("thermo", *_OPT)
                     else "velocity" if sim in _FLOW else "value")
             raise hou.NodeError(f"Each disconnected component needs a prescribed {kind}. "
                                 f"Check the component containing point {missing[0]}.")
@@ -260,6 +262,8 @@ def build_problem(node, mesh=None):
     if mesh is None:
         mesh = domain(node)
     rows, ids, _ = boundary_plan(node, mesh)
+    if sim in _OPT:
+        return _optimization_plan(node, mesh, rows, ids, sim)
     transient = sim == "diffusion" or (sim in (*_FLOW, "thermo") and node.evalParm("transient"))
     bc, warnings = _conditions(node, mesh, rows, ids, sim, transient)
     material, order, fields = _physics(node, sim)
