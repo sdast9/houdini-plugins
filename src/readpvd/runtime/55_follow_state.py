@@ -264,6 +264,11 @@ def clear_cache(kwargs=None):
     cache_node = node.node("cache1")
     if cache_node is not None:
         cache_node.parm("clear").pressButton()
+    pvd_path = node.evalParm("PVD_file")
+    if pvd_path:
+        for key in list(_OVERLAY_SAMPLE_CACHE):
+            if key[0] == os.path.abspath(pvd_path):
+                del _OVERLAY_SAMPLE_CACHE[key]
     _COOKED_FRAMES.pop(node.sessionId(), None)
     _CACHE_CLEARED.add(node.sessionId())
     _CACHE_CONTENTS.pop(node.sessionId(), None)

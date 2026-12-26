@@ -339,16 +339,30 @@ def time_mapping_changed(kwargs):
     refresh(kwargs)
 
 
+def _display_frame_info(path, frame):
+    """Keep valid block menus when one sibling is only partly written."""
+    try:
+        paths = _frame_block_paths(path, frame)
+    except Exception:
+        return {}
+    info = {}
+    for name, file in paths.items():
+        try:
+            if os.path.isfile(file):
+                info[name] = read_mesh_field_info(file)
+        except Exception:
+            # Data reads still diagnose errors in the requested block.
+            continue
+    return info
+
+
 def _frame_metadata(node):
     """Renderable field metadata for the active frame (no array decode)."""
     path = node.evalParm("PVD_file")
     if not path:
         return {}
     frame = entry_index(node)
-    try:
-        info = frame_field_info(path, frame)
-    except Exception:
-        return {}
+    info = _display_frame_info(path, frame)
     return {block: _fields_from_info(block_info)
             for block, block_info in info.items()}
 
@@ -374,11 +388,7 @@ def _sequence_metadata(node):
         return cached
     frames = []
     for frame in range(len(entries)):
-        try:
-            info = frame_field_info(path, frame)
-        except Exception:
-            frames.append({})
-            continue
+        info = _display_frame_info(path, frame)
         frames.append({block: _fields_from_info(block_info)
                        for block, block_info in info.items()})
     block_counts = {}

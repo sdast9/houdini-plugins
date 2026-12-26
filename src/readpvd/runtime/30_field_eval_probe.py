@@ -369,6 +369,8 @@ def cook_field_smoothing(node):
     group-average per frame. Non-finite values are excluded so invalid points
     do not contaminate a whole group.
     """
+    if node.parent().evalParm("color_attrib") == "sidesets":
+        return  # Averages of categorical side IDs have no physical meaning.
     geo = node.geometry()
     if geo.findPointAttrib("for_color") is None \
             or geo.findPointAttrib("coincident_id") is None:
@@ -419,12 +421,19 @@ def probe_pick(node, output_point):
     vertex's readpvd_point id instead: the picked point's own id when it is
     a model vertex, else the nearest model vertex of the same body in the
     undeformed shape."""
+    # The primary section is the first stream in output. All subsequent
+    # points belong to markers, lines or annotations with no model ID.
+    section = node.node("section_switch")
+    if section is not None:
+        model = section.geometry()
+        if model is None or output_point >= model.intrinsicValue("pointcount"):
+            return ""
     output = node.node("output")
     result = _probe_geometry(node)
     if output is None or result is None:
         return ""
     shown = output.geometry()
-    if output_point < 0 or output_point >= len(shown.points()):
+    if shown is None or output_point < 0 or output_point >= shown.intrinsicValue("pointcount"):
         return ""
     picked = shown.point(output_point)
     rest_attrib = shown.findPointAttrib("rest")
@@ -433,12 +442,15 @@ def probe_pick(node, output_point):
     id_attrib = shown.findPointAttrib("readpvd_point")
     candidate = int(picked.attribValue(id_attrib)) if id_attrib \
         else output_point
-    rests = np.frombuffer(result.pointFloatAttribValuesAsString("rest"),
-                          dtype=np.float32).reshape(-1, 3).astype(np.float64) \
-        if result.findPointAttrib("rest") is not None else np.asarray(
-            [p.position() for p in result.points()], dtype=np.float64)
-    if not len(rests):
-        return ""
+    # An original vertex normally matches exactly. Do not copy millions
+    # of rest positions into Python for an ordinary point pick.
+    row = _result_row(result, candidate)
+    result_rest = result.findPointAttrib("rest")
+    if row >= 0:
+        original = result.point(row)
+        xyz = original.attribValue(result_rest) if result_rest else original.position()
+        if np.array_equal(rest, xyz):
+            return probe_point(node, candidate)
     # Clipped points can carry interpolated integer point IDs. Compare in
     # rest space at the local face scale, independent of world translation.
     extent = 0.0
@@ -446,9 +458,14 @@ def probe_pick(node, output_point):
         local = np.asarray([p.attribValue(rest_attrib) if rest_attrib else p.position()
                             for p in prim.points()], dtype=np.float64)
         extent = max(extent, float(np.ptp(local, axis=0).max()))
-    row = _result_row(result, candidate)
-    if row < 0 or np.abs(rests[row] - rest).max() > 1e-6 * extent:
+    if row < 0 or np.abs(np.asarray(xyz) - rest).max() > 1e-6 * extent:
         # a cut point of the clip (or an id the clip interpolated)
+        rests = np.frombuffer(result.pointFloatAttribValuesAsString("rest"),
+                              dtype=np.float32).reshape(-1, 3).astype(np.float64) \
+            if result_rest is not None else np.asarray(
+                [p.position() for p in result.points()], dtype=np.float64)
+        if not len(rests):
+            return ""
         mask = np.ones(len(rests), dtype=bool)
         body_attrib = shown.findPointAttrib("body_ids")
         if body_attrib is not None \
@@ -498,16 +515,12 @@ def probe_readout(node, point_number):
 
     lines = [f"Point {point_number}",
              "Position: " + _fmt(tuple(position))]
-    block_attrib = geo.findPointAttrib("pvd_block")
-    if block_attrib is not None:
-        block = point.attribValue(block_attrib)
-        if block:
-            lines.append(f"PVD Block: {block}")
+    lines.append(f"PVD Block: {_source_block_token(node)}")
     color_attrib = node.evalParm("color_attrib")
     units_text = node.evalParm("field_units").strip()
     comparison = geo.findPointAttrib("reference_comparison") is not None
     comparison_units = "%" if comparison and _percent_reference(node) else units_text
-    if node.evalParm("smooth_field"):
+    if node.evalParm("smooth_field") and color_attrib != "sidesets":
         for_color = geo.findPointAttrib("for_color")
         if for_color is not None:
             smoothed = point.attribValue(for_color)
@@ -527,7 +540,8 @@ def probe_readout(node, point_number):
         if attrib is None:
             continue
         value = point.attribValue(attrib)
-        text = _fmt(value)
+        text = ("Unassigned" if name == "sidesets" and _unassigned_side(value)
+                else _fmt(value))
         units = (comparison_units if name == "reference_comparison" else
                  units_text if name == color_attrib else "")
         lines.append(f"{_field_label(name, attrib.size())}: {text}"

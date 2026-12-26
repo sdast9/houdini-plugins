@@ -286,10 +286,7 @@ def export_data(node, progress=None):
     for step in probe_order:
         if not missing_fields:
             break
-        try:
-            info = frame_field_info(pvd, step).get("Volume", {})
-        except Exception:
-            continue
+        info = _display_frame_info(pvd, step).get("Volume", {})
         avail = _available_fields_from_fields(_fields_from_info(info), True)
         step_fields.update(avail)
         missing_fields -= set(avail)
@@ -513,10 +510,7 @@ def export_data(node, progress=None):
         for step in range(len(entries)):
             if step in table_steps:
                 continue
-            try:
-                fields = frame_field_info(pvd, step).get("Volume", {})
-            except (OSError, VtuParseError, ET.ParseError, ValueError):
-                continue
+            fields = _display_frame_info(pvd, step).get("Volume", {})
             if names.intersection(fields.get("point_data", {})):
                 return True
         return False

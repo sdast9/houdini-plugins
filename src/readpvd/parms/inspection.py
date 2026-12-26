@@ -62,14 +62,14 @@ def build_clip_tab():
     for template in (
             hou.FloatParmTemplate(
                 "clip_origin", "Plane Origin", 3, default_value=(0, 0, 0),
-                help="Auto-set to the scene's bounding-box center when a PVD "
-                     "file is loaded (only while still at 0,0,0; your edits "
-                     "are kept)."),
+                help="On load the default origin moves to the scene center. "
+                     "If that misses the Source Block, it moves to that "
+                     "block's center. Locked or animated values are kept."),
             hou.FloatParmTemplate(
                 "clip_direction", "Plane Normal", 3, default_value=(1, 0, 0),
-                help="Auto-aligned to the scene's longest bounding-box axis "
-                     "when a PVD file is loaded (only while still at the +X "
-                     "default; your edits are kept).")):
+                help="On load the default +X normal aligns with the longest "
+                     "axis of the bounds used for the Plane Origin. Locked "
+                     "or animated values are kept.")):
         template.setConditional(
             hou.parmCondType.DisableWhen, "{ clip_mode == off }")
         section.addParmTemplate(template)

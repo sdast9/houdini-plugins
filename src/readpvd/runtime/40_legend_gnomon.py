@@ -1,3 +1,12 @@
+def legend_is_flat(node):
+    """Mirror the midpoint rule used by color_map.vex for collapsed ranges."""
+    low = float(node.evalParm("color_min"))
+    high = float(node.evalParm("color_max"))
+    if _menu_token(node, "color_scale") == "log10" and low > 0 and high > 0:
+        low, high = math.log10(low), math.log10(high)
+    return abs(high - low) <= 1e-20
+
+
 def legend_tick_values(node, count=None):
     """Tick values from the bottom of the bar to the top, spaced the way the
     colors are mapped: evenly on the Linear scale, by equal factors on the
@@ -6,6 +15,8 @@ def legend_tick_values(node, count=None):
                 else int(count))
     low = float(node.evalParm("color_min"))
     high = float(node.evalParm("color_max"))
+    if legend_is_flat(node):
+        return np.asarray([low])
     if _menu_token(node, "color_scale") == "log10" and low > 0 and high > 0:
         return np.geomspace(low, high, count)
     return np.linspace(low, high, count)
@@ -29,18 +40,29 @@ def _percent_reference(node, comparison=None):
 
 
 def legend_title_text(node, comparison=None):
+    primary = _source_block_token(node)
+    prefix = f"{primary} - " if _requested_overlays(node) else ""
     custom = node.evalParm("legend_title").strip()
     if custom:
-        return custom
+        return prefix + custom
     field = node.evalParm("color_attrib")
     reduction = _menu_token(node, "color_reduction")
-    label = _field_label(field, _available_fields(node).get(field) if field == "solution" else None)
+    components = (_available_fields(node).get(field)
+                  if field == "solution" or reduction not in ("", "auto") else None)
+    label = _field_label(field, components)
     if reduction not in ("", "auto"):
-        label += " - " + REDUCTION_LABELS.get(reduction, reduction)
+        if reduction == "magnitude" and field == "solution" and components in (2, 3):
+            label = _field_label("solution_mag")
+        elif reduction == "magnitude":
+            label += " - " + ("Frobenius Norm" if components == 9 else "Magnitude")
+        elif reduction in ("x", "y", "z"):
+            label += " - " + reduction.upper() * (2 if components == 9 else 1)
+        else:
+            label += " - " + REDUCTION_LABELS.get(reduction, reduction)
     units = "%" if _percent_reference(node, comparison) else node.evalParm("field_units").strip()
     if units:
         label += f" [{units}]"
-    return label
+    return prefix + label
 
 
 def legend_rotation(node):
@@ -129,13 +151,14 @@ def cook_scene_legend(node):
     group = geo.createPrimGroup("readpvd_legend")
 
     ramp = asset.parm("color_ramp").evalAsRamp()
+    flat = legend_is_flat(asset)
     segments = 48
     width = _LEGEND_BAR_WIDTH
     for i in range(segments):
         y0 = i / segments
         y1 = (i + 1) / segments
-        c0 = ramp.lookup(y0)
-        c1 = ramp.lookup(y1)
+        c0 = ramp.lookup(.5 if flat else y0)
+        c1 = ramp.lookup(.5 if flat else y1)
         prim = geo.createPolygon()
         for pos, color in (((0, y0, 0), c0), ((width, y0, 0), c0),
                            ((width, y1, 0), c1), ((0, y1, 0), c1)):
@@ -152,12 +175,10 @@ def cook_scene_legend(node):
     # Tick labels sized to the available spacing so they never overlap.
     label_size = min(0.055, 0.62 / (n_ticks - 1))
     label_x = width + _LEGEND_TICK_LEN + _LEGEND_LABEL_GAP
-    for i in range(n_ticks):
-        fraction = i / (n_ticks - 1)
-        y = fraction
+    for i, value in enumerate(ticks):
+        y = .5 if flat else i / (n_ticks - 1)
         _line(geo, (width, y, 0), (width + _LEGEND_TICK_LEN, y, 0),
               tick_color, group)
-        value = float(ticks[i])
         label = _font_geometry(
             _format_number(value, digits, notation), label_size,
             0, 2, (label_x, y), tick_color)  # left, middle

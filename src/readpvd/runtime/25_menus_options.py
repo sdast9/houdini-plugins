@@ -1,3 +1,16 @@
+def block_available(node, name):
+    """Menu availability follows time even without a refresh callback."""
+    path = node.evalParm("PVD_file")
+    if not path:
+        return 0
+    node.evalParm("data_epoch")
+    try:
+        file = _frame_block_paths(path, entry_index(node)).get(name)
+        return int(bool(file and os.path.isfile(file)))
+    except (OSError, ET.ParseError, VtuParseError, ValueError):
+        return 0
+
+
 def source_block_menu(kwargs):
     metadata = _frame_metadata(kwargs["node"])
     ordered = [name for name in BLOCK_LABELS if name in metadata]
@@ -151,10 +164,7 @@ def _available_body_ids(node):
     selected = _source_block_token(node)
     # Metadata scan is already cached and costs milliseconds: if this block
     # has no body_ids field at all, avoid reading any mesh arrays from disk.
-    try:
-        info = frame_field_info(path, frame)
-    except Exception:
-        info = {}
+    info = _display_frame_info(path, frame)
     if info and "body_ids" not in info.get(selected, {}).get("point_data", {}):
         return []
     try:
@@ -247,8 +257,6 @@ def sync_available_options(kwargs):
         # field, component and visibility selections until this one arrives.
         flags = dict.fromkeys(("has_solution_data", "has_glyph_data", "has_fiber_data",
                                "has_multibody"), 0)
-        for slug in ("volume", "surface", "contact", "points"):
-            flags[f"has_block_{slug}"] = int(slug.title() in metadata)
         node.setParms(flags)
         reason = (f"{selected_block} unavailable at this step." if metadata
                   else "Current frame unreadable.")
@@ -286,10 +294,6 @@ def sync_available_options(kwargs):
         "has_fiber_data": int(bool(fiber_attribs)),
         "has_multibody": int(len(body_ids) > 1),
     }
-    for slug in ("volume", "surface", "contact", "points"):
-        block_name = slug.title()
-        present = int(block_name in metadata)
-        flags[f"has_block_{slug}"] = present
     node.setParms(flags)
     if not has_glyph and node.evalParm("add_glyphs"):
         # Preserve the toggle during temporary field loss. Retain the existing
@@ -319,14 +323,16 @@ def _autocenter_clip(node):
 
     Runs when a PVD file is (re)loaded and only while the origin is still at
     the factory default (0, 0, 0); an origin the user has moved is never
-    touched. The center is the bounding-box midpoint of every block in the
-    scene's first frame, so the plane starts inside the geometry instead of
-    at the world origin. The plane normal, if still at its factory default
-    (+X), is aligned to the longest bounding-box axis so the first clip cuts
-    across the scene's dominant extent.
+    touched. Prefer the scene midpoint. Fall back to the primary bounds
+    when a distant sibling would put the plane outside the selected block.
+    Align the default normal to the longest axis of the chosen bounds.
     """
     origin_parms = [node.parm("clip_origin" + axis) for axis in "xyz"]
-    if any(parm is None for parm in origin_parms):
+    def editable(parm):
+        return (parm is not None and not parm.isLocked() and not parm.keyframes()
+                and parm.getReferencedParm() == parm)
+
+    if not all(map(editable, origin_parms)):
         return
     if any(parm.eval() != 0.0 for parm in origin_parms):
         return
@@ -339,7 +345,9 @@ def _autocenter_clip(node):
         return
     low = np.full(3, np.inf)
     high = np.full(3, -np.inf)
-    for block_path in block_paths.values():
+    selected = _source_block_token(node)
+    primary = None
+    for name, block_path in block_paths.items():
         if not os.path.isfile(block_path):
             continue
         try:
@@ -347,15 +355,26 @@ def _autocenter_clip(node):
         except Exception:
             continue
         if points.ndim == 2 and len(points):
-            low = np.minimum(low, points.min(axis=0))
-            high = np.maximum(high, points.max(axis=0))
+            lo, hi = points.min(axis=0), points.max(axis=0)
+            if not (np.isfinite(lo).all() and np.isfinite(hi).all()):
+                continue
+            if name == selected:
+                primary = lo, hi
+            low = np.minimum(low, lo)
+            high = np.maximum(high, hi)
     if not np.isfinite(low).all():
         return
     center = 0.5 * (low + high)
+    if primary is not None:
+        lo, hi = primary
+        inside = np.where(lo == hi, center == lo, (lo < center) & (center < hi))
+        if not inside.all():
+            low, high = primary
+            center = 0.5 * (low + high)
     for parm, value in zip(origin_parms, center):
         parm.set(float(value))
     normal_parms = [node.parm("clip_direction" + axis) for axis in "xyz"]
-    if all(parm is not None for parm in normal_parms) \
+    if all(map(editable, normal_parms)) \
             and [parm.eval() for parm in normal_parms] == [1.0, 0.0, 0.0]:
         longest = int(np.argmax(high - low))
         for i, parm in enumerate(normal_parms):
@@ -390,6 +409,14 @@ def source_changed(kwargs):
     # Same files, different block: the identity-keyed disk caches stay warm;
     # only the cooked-frame cache holds the wrong block's geometry.
     sync_available_options(kwargs)
+    node = kwargs["node"]
+    point = node.parm("probe_point")
+    readout = node.parm("probe_readout")
+    if (point.eval() >= 0 and readout.eval().startswith(f"Point {point.eval()}\n")
+            and all(not p.keyframes() and not p.isLocked() and p.getReferencedParm() == p
+                    for p in (point, readout))):
+        node.setParms({"probe_point": -1,
+                       "probe_readout": "Source Block changed. Pick a point on the new block."})
     clear_cache(kwargs)
     update_color_status(kwargs)
 
@@ -443,8 +470,7 @@ def multi_block_field_menu(kwargs):
     fields = _frame_metadata(kwargs["node"]).get(block_name, {})
     result = ["", "Solid White"]
     for name in sorted(fields):
-        result.extend((name, FIELD_LABELS.get(
-            name, name.replace("_", " ").title())))
+        result.extend((name, _field_label(name, fields[name])))
     return result
 
 

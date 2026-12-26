@@ -1,4 +1,7 @@
-if (detail(0, "color_field_missing", 0) == 1) {
+// PolyFEM's unassigned boundary ID (INT_MAX) rounds to 2^31 as a float.
+// Keep the raw attribute available, but give it no physical ramp color.
+if (detail(0, "color_field_missing", 0) == 1 ||
+    (chs("../color_attrib") == "sidesets" && f@for_color == 2147483648.0)) {
     v@Cd = chv("../missing_color");
 } else {
     float value = f@for_color;

@@ -36,6 +36,14 @@ node.evalParm("dataepoch")
 node.parent().hdaModule().cook_multi_blocks(node)
 """
 
+APPEND_DISPLAY_SOP_CODE = """\
+node = hou.pwd()
+for layer in node.inputs()[1:]:
+    extra = layer.geometry()
+    if extra.intrinsicValue("pointcount"):
+        node.geometry().merge(extra)
+"""
+
 REFERENCE_SOP_CODE = """\
 node = hou.pwd()
 node.evalParm("frame")

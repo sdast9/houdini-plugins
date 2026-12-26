@@ -8,6 +8,7 @@ bar lands exactly where the pixel-positioned tick/title text is drawn.
 """
 
 from html import escape
+import json
 
 import hou
 import viewerstate.utils as su
@@ -56,17 +57,59 @@ def _probe_anchor(view_width, legend_corner):
     return 96, 18, hou.drawableTextOrigin.BottomLeft
 
 
+def _layer_key_rects(view_width, view_height, corner, rect, count):
+    """Fit the whole key on the legend side, clear of the probe and HUD."""
+    x, y, width, height = rect
+    right = corner in (1, 3)
+    edge = x + width if right else x
+    room = (edge - view_width // 2 if right else view_width // 2 - edge) - 12
+    if not count or room < 200:
+        return []
+    bar_width = min(168, room)
+    left = edge - bar_width if right else edge
+    if corner < 2:
+        first, step = y - 42, -36
+    else:
+        first, step = y + height + 36, 36
+    rows = [(left, first + i * step, bar_width, room) for i in range(count)]
+    if (min(row[1] for row in rows) < (40 if right else 96)
+            or max(row[1] for row in rows) + 26 > view_height - (30 if right else 58)):
+        return []
+    return rows
+
+
+def _layer_bars(rows, ramps, collapsed):
+    geo = hou.Geometry()
+    geo.addAttrib(hou.attribType.Point, "Cd", (1., 1., 1.),
+                  create_local_variable=False)
+    for (left, bottom, width, _), ramp, flat in zip(rows, ramps, collapsed):
+        previous = None
+        for i in range(25):
+            color = ramp.lookup(.5 if flat else i / 24) if ramp is not None else (1., 1., 1.)
+            x = left + width * i / 24
+            bottom_pt, top_pt = geo.createPoints([(x, bottom, 0), (x, bottom + 6, 0)])
+            for point in (bottom_pt, top_pt):
+                point.setAttribValue("Cd", color)
+            if previous:
+                face = geo.createPolygon()
+                for point in (previous[0], bottom_pt, top_pt, previous[1]):
+                    face.addVertex(point)
+            previous = bottom_pt, top_pt
+    return geo
+
+
 def _bar_geometry(node, left, bottom, width, height, segments=48):
     """Colored bar as filled quads in viewport-pixel coordinates."""
     geo = hou.Geometry()
     geo.addAttrib(hou.attribType.Point, "Cd", (1.0, 1.0, 1.0),
                   create_local_variable=False)
     ramp = node.parm("color_ramp").evalAsRamp()
+    flat = node.hdaModule().legend_is_flat(node)
     for index in range(segments):
         y0 = bottom + height * (index / segments)
         y1 = bottom + height * ((index + 1) / segments)
-        color0 = ramp.lookup(index / segments)
-        color1 = ramp.lookup((index + 1) / segments)
+        color0 = ramp.lookup(.5 if flat else index / segments)
+        color1 = ramp.lookup(.5 if flat else (index + 1) / segments)
         polygon = geo.createPolygon()
         for position, color in (
                 ((left, y0, 0), color0), ((left + width, y0, 0), color0),
@@ -85,11 +128,12 @@ def _tick_geometry(node, left, bottom, width, height, labels_on_left=False):
                   create_local_variable=False)
     tick_color = tuple(float(c) for c in node.evalParmTuple(
         "legend_text_color"))
-    n_ticks = max(2, int(node.evalParm("legend_ticks")))
+    flat = node.hdaModule().legend_is_flat(node)
+    n_ticks = 1 if flat else max(2, int(node.evalParm("legend_ticks")))
     x0, x1 = ((left, left - _TICK_LEN) if labels_on_left
               else (left + width, left + width + _TICK_LEN))
     for index in range(n_ticks):
-        y = bottom + height * (index / (n_ticks - 1))
+        y = bottom + height * (.5 if flat else index / (n_ticks - 1))
         polyline = geo.createPolygon(is_closed=False)
         for position in ((x0, y, 0), (x1, y, 0)):
             point = geo.createPoint()
@@ -102,7 +146,7 @@ def _tick_geometry(node, left, bottom, width, height, labels_on_left=False):
 def _bar_cache_key(node, left, bottom, width, height):
     """Cheap signature of everything _bar_geometry depends on."""
     ramp = node.parm("color_ramp").evalAsRamp()
-    return (left, bottom, width, height,
+    return (left, bottom, width, height, node.hdaModule().legend_is_flat(node),
             ramp.keys(), ramp.values(), tuple(str(b) for b in ramp.basis()))
 
 
@@ -112,7 +156,7 @@ def _tick_cache_key(node, left, bottom, width, height, labels_on_left):
         "legend_text_color"))
     n_ticks = max(2, int(node.evalParm("legend_ticks")))
     return (left, bottom, width, height, bool(labels_on_left),
-            n_ticks, tick_color)
+            n_ticks, tick_color, node.hdaModule().legend_is_flat(node))
 
 
 class State:
@@ -125,6 +169,9 @@ class State:
         self._bar_cache_key = None
         self._tick_cache_key = None
         self._probe_marker_pos = None
+        self._layers_key = None
+        self.layers = hou.GeometryDrawable(
+            scene_viewer, hou.drawableGeometryType.Face, "readpvd_marker_keys")
         self.bar = hou.GeometryDrawable(
             scene_viewer, hou.drawableGeometryType.Face,
             "readpvd_overlay_legend_bar")
@@ -145,12 +192,13 @@ class State:
         self._bar_cache_key = None
         self._tick_cache_key = None
         self._probe_marker_pos = None
-        for drawable in (self.bar, self.ticks, self.text,
+        self._layers_key = None
+        for drawable in (self.bar, self.ticks, self.text, self.layers,
                          self.probe_text, self.probe_marker):
             drawable.show(True)
 
     def onExit(self, kwargs):
-        for drawable in (self.bar, self.ticks, self.text,
+        for drawable in (self.bar, self.ticks, self.text, self.layers,
                          self.probe_text, self.probe_marker):
             drawable.show(False)
 
@@ -160,17 +208,21 @@ class State:
         ui_event = kwargs["ui_event"]
         if ui_event.reason() != hou.uiEventReason.Picked:
             return False
-        output = self.node.node("output")
+        # The section is the first stream in the output. Its point numbers
+        # are unchanged there, including real cut vertices and filled caps.
+        output = self.node.node("section_switch")
         if output is None:
             return False
         geo = output.geometry()
+        if geo is None or not geo.intrinsicValue("primitivecount"):
+            return False
         origin, direction = ui_event.ray()
         inv = self.node.worldTransform().inverted()
         local_origin = origin * inv
         local_direction = (
             (origin + direction) * inv - local_origin).normalized()
-        # Keep clip/slice interior faces pickable and skip decorations,
-        # whose points have no primary result field data.
+        # Keep the exclusions on mixed streams as well. In particular,
+        # readpvd_interior is a model group and must stay pickable.
         intersector = su.GeometryIntersector(
             geo, scene_viewer=self.scene_viewer,
             pattern="* ^readpvd_legend ^readpvd_gnomon ^readpvd_glyphs "
@@ -201,6 +253,43 @@ class State:
         rect = _overlay_rect(viewport_width, viewport_height, corner,
                              margin, bar_width, bar_height)
         return (viewport_width, viewport_height, *rect)
+
+    def _draw_layers(self, handle, viewport, rect, color):
+        if not self.node.evalParm("show_multi_blocks") or not self.node.evalParm("multi_layer_keys"):
+            return
+        # Read only successfully drawn layers. No file reads or scene
+        # geometry edits are needed while orbiting or moving the probe.
+        geo = self.node.node("multi_block_display").geometry()
+        if geo is None or not geo.findGlobalAttrib("readpvd_layer_keys"):
+            return
+        keys = json.loads(geo.attribValue("readpvd_layer_keys"))
+        corner = self.node.evalParm("overlay_corner")
+        rows = _layer_key_rects(viewport[2], viewport[3], corner, rect, len(keys))
+        if not rows:
+            return
+        ramps = [self.node.parm(f"multi_{name.lower()}_ramp").evalAsRamp()
+                 if label != "white" else None for name, _, label, _ in keys]
+        collapsed = [flat for _, _, _, flat in keys]
+        signature = (rows, collapsed, [(r.keys(), r.values(), tuple(map(str, r.basis())))
+                            if r is not None else None for r in ramps])
+        if signature != self._layers_key:
+            self.layers.setGeometry(_layer_bars(rows, ramps, collapsed))
+            self._layers_key = signature
+        self.layers.draw(handle, {"screen_space": viewport, "fade_factor": 1.,
+                                 "use_cd": True, "backface_culling": False})
+        right = corner in (1, 3)
+        for (left, y, width, room), (name, symbol, label, _) in zip(rows, keys):
+            caption = f"{name} {symbol} - {label}"
+            if len(caption) * 8 > room:
+                # A compact role key is preferable to a truncated range.
+                caption = f"{name} {symbol}"
+            self.text.draw(handle, {
+                "text": escape(caption, quote=False),
+                "translate": hou.Vector3(left + width if right else left, y + 8, 0),
+                "origin": (hou.drawableTextOrigin.BottomRight if right else
+                           hou.drawableTextOrigin.BottomLeft),
+                "color1": color,
+            })
 
     def onDraw(self, kwargs):
         if self.node is None:
@@ -289,7 +378,7 @@ class State:
             if index not in (0, n - 1) and (
                     index % stride or (n - 1 - index) * height < 16 * (n - 1)):
                 continue
-            fraction = index / max(1, n - 1)
+            fraction = .5 if n == 1 else index / (n - 1)
             y = bottom + height * (1.0 - fraction)
             self.text.draw(handle, {
                 "text": module._format_number(value, digits, notation),
@@ -298,12 +387,23 @@ class State:
                 "color1": color,
             })
 
+        title = module.legend_title_text(self.node)
+        # A large user margin can place a right-aligned title directly on
+        # top of the left state prompt. Keep the caption inside its half.
+        room = (title_x - viewport_width // 2 if labels_on_left else
+                viewport_width // 2 - title_x)
+        if len(title) * 7 > room:
+            title_x = viewport_width - 14 if labels_on_left else 14
+            room = viewport_width // 2 - 14
+            if len(title) * 7 > room:
+                title = title[:max(1, room // 7 - 1)] + "…"
         self.text.draw(handle, {
-            "text": f"<b>{escape(module.legend_title_text(self.node), quote=False)}</b>",
+            "text": f"<b>{escape(title, quote=False)}</b>",
             "translate": hou.Vector3(title_x, bottom + height + _TITLE_GAP, 0),
             "origin": title_origin,
             "color1": color,
         })
+        self._draw_layers(handle, full_viewport, (left, bottom, width, height), color)
 
 
 def createViewerStateTemplate():

@@ -183,13 +183,12 @@ def build_network(asset):
         "dataepoch", "dataepoch", 1))
     multi_blocks.parm("dataepoch").setExpression(
         'ch("../data_epoch")', hou.exprLanguage.Hscript)
-    empty_multi = asset.createNode("null", "empty_multi_blocks")
-    multi_switch = asset.createNode("switch", "multi_block_switch")
-    multi_switch.parm("input").setExpression('ch("../show_multi_blocks")')
-    multi_switch.setNextInput(empty_multi)
-    multi_switch.setNextInput(multi_blocks)
+    markers = wrangle("block_markers", 2, "block_markers.vex", multi_blocks)
+    # A primary ramp edit must not rebuild any marker. Size against the
+    # uncut rest topology so the same samples stay stable across frames.
+    markers.setNextInput(topo)
 
-    # Clip/slice the result and supplementary blocks (glyphs excluded).
+    # Only primary faces can form a clip cap, including during a thin slice.
     # The topology stage keeps every element face and groups the interior
     # ones, so the cached frame serves both views: the outer surface alone,
     # or -- while a clip or slice is active -- every face, so the cut shows
@@ -229,9 +228,8 @@ def build_network(asset):
     surface_view.setNextInput(out_result)   # 0: every face
     surface_view.setNextInput(surface)      # 1: outer surface only
 
-    clip_input = asset.createNode("merge", "clip_input")
+    clip_input = asset.createNode("null", "clip_input")
     clip_input.setNextInput(surface_view)
-    clip_input.setNextInput(multi_switch)
     clip_one = asset.createNode("clip::2.0", "clip_plane")
     clip_one.setNextInput(clip_input)
     clip_two = asset.createNode("clip::2.0", "slice_second_plane")
@@ -271,15 +269,31 @@ def build_network(asset):
     section_switch.setNextInput(clip_one)
     section_switch.setNextInput(clip_two)
 
-    # Merge the (possibly clipped) result with the unclipped glyphs.
-    display_blocks = asset.createNode("merge", "display_blocks")
-    display_blocks.setNextInput(section_switch)
-    display_blocks.setNextInput(glyph_switch)
-    display_blocks.setNextInput(fiber_switch)
+    def append_display(name, primary, layers, enabled):
+        # Decorative streams deliberately have different attributes. Only
+        # append active geometry, bypassing the copy on ordinary playback.
+        combined = asset.createNode("python", "append_" + name)
+        combined.parm("python").set(scripts.APPEND_DISPLAY_SOP_CODE)
+        combined.setNextInput(primary)
+        for layer in layers:
+            combined.setNextInput(layer)
+        switch = asset.createNode("switch", name)
+        switch.parm("input").setExpression(enabled)
+        switch.setNextInput(primary)
+        switch.setNextInput(combined)
+        return switch
+
+    # Keep the section first so a probe sees the same point numbers in
+    # section_switch and output. Markers share only P and Cd with the mesh.
+    display_blocks = append_display(
+        "display_blocks", section_switch, (glyph_switch, fiber_switch),
+        'ch("../glyph_switch/input") || ch("../fiber_switch/input")')
+    multi_switch = append_display("multi_block_switch", display_blocks,
+                                  (markers,), 'ch("../show_multi_blocks")')
 
     # Compatibility alias retained for existing callbacks/tools.
     out_src = asset.createNode("null", "OUT_color_source")
-    out_src.setNextInput(display_blocks)
+    out_src.setNextInput(multi_switch)
 
     # Renderable scene-space legend. The color bar, tick marks, per-tick
     # numeric labels, and title are all generated in Python (cook_scene_legend)
@@ -315,10 +329,9 @@ def build_network(asset):
     gnomon_switch.setNextInput(empty_gnomon)
     gnomon_switch.setNextInput(gnomon)
 
-    final_merge = asset.createNode("merge", "display_merge")
-    final_merge.setNextInput(out_src)
-    final_merge.setNextInput(legend_switch)
-    final_merge.setNextInput(gnomon_switch)
+    final_merge = append_display(
+        "display_merge", out_src, (legend_switch, gnomon_switch),
+        'ch("../gnomon_show") || ch("../legend_mode")==1 || ch("../legend_mode")==3')
 
     out = asset.createNode("output", "output")
     out.setNextInput(final_merge)

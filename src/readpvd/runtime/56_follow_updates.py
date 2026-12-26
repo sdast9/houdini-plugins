@@ -209,6 +209,8 @@ def _all_frame_range(rows, percentiles, positive_only):
 
 def _apply_color_range(node, values, quiet=False):
     values = np.asarray(values, dtype=np.float64)
+    if node.evalParm("color_attrib") == "sidesets":
+        values = values[~_unassigned_side(values)]
     values = values[np.isfinite(values)]
     if node.evalParm("color_scale") == 1:
         values = values[values > 0]
@@ -349,6 +351,15 @@ def _scene_reference_bbox(node):
                 pass
     if own_bbox is None or not own_bbox.isValid():
         return None
+    if _requested_overlays(node):
+        # An auxiliary block can be entirely outside the primary object.
+        # Only use displayed symbols for placement, never invisible siblings.
+        try:
+            markers = node.node("block_markers").geometry()
+            if markers is not None and markers.intrinsicValue("pointcount"):
+                own_bbox.enlargeToContain(markers.boundingBox())
+        except hou.OperationFailed:
+            pass
     own_size = own_bbox.sizevec()
     own_span = max(float(own_size[0]), float(own_size[1]), float(own_size[2]))
     if own_span <= 0.0:

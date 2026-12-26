@@ -96,7 +96,39 @@ step cannot be read. Use __Check Sequence__ to investigate gaps.
   (`normalize(F a0)`) fiber directions from exported material fields or the
   PolyFEM node's companion `input/fibers.vtk`.
 
-== Multi-Block, Comparison, Clip / Slice, and Gnomon ==
+== Compare blocks in one view ==
+
+On __Main__, choose the __Source Block__ to inspect at full resolution.
+For example, choose __Volume__ to shade a deformed solid. On __Multi-Block__,
+enable __Show Additional PVD Blocks__ and select __Contact__. Choose Contact
+Forces and press __Fit Contact Range to This Step__. Each diamond shows a
+sample of the force field. The solid keeps its own colors.
+
+The primary block owns the main legend, comparison, probe and section caps.
+Extra blocks use colored markers at their sample locations. Surface uses
+dots, Contact uses hollow diamonds, Points uses boxes and Volume uses hollow
+tetrahedra. Size helps distinguish symbols and carries no physical value.
+Each layer has its own linear ramp. The viewport legend adds a key for each
+visible layer when space permits. __Layers__ always lists the active fields,
+ranges and counts. A missing field or unreadable layer is skipped for that
+step. Its settings are kept. When both range limits are equal the legend
+shows just the midpoint color used for that range.
+
+__Visible Bodies__ hides untagged layers while filtering. Clip and Slice
+test marker centers. If the scene center falls outside the primary bounds,
+the initial cut uses the primary center. A layer without a displacement
+stays at rest. Sideset
+markers show assigned boundaries only. The primary view colors unassigned
+sides with __Unavailable Field Color__.
+
+__Max Markers per Block__ starts at 3000. The reader shares the budget
+among visible bodies and samples in file order. At coincident positions it
+keeps the first sampled row. A count such as 950/4000 means 950 markers
+for 4000 eligible rows. The Fit button uses all eligible finite values,
+including unsampled extrema. To inspect every row, switch the primary
+block. Zero removes the marker budget and can be slow on large meshes.
+
+== Comparison, Clip / Slice, and Gnomon ==
 
 To cut through a small part in a larger assembly, choose the part in
 __Display > Visible Bodies__, then use __Clip / Slice > Center on Visible__.
@@ -104,9 +136,6 @@ This places the plane at the center of the visible result's bounding box
 before clipping. It follows the current deformed or rest view and leaves
 your normal, slice thickness and section mode alone.
 
-* __Multi-Block__: overlays additional PVD blocks (`Surface`, `Contact`,
-  `Points`, `Volume`) on top of the primary block with independent field,
-  range, and color ramp controls.
 * __Comparison__: colors the active field by its difference, absolute
   difference, or percentage change relative to a chosen __Reference Frame__.
 * __Clip / Slice__: __Clipping Plane__ hides one side of a plane. __Thin

@@ -42,6 +42,15 @@ def _status_text(name, label, help_text, lines="2-8"):
 
 def _restore_follow(node):
     try:
+        # Older HIPs stored the last frame's availability as four constants.
+        # Restore the live defaults only for those internal, static flags.
+        for slug in ("volume", "surface", "contact", "points"):
+            flag = node.parm("has_block_" + slug)
+            if flag is not None and not flag.keyframes() and not flag.isLocked():
+                try:
+                    flag.revertToDefaults()
+                except hou.PermissionError:
+                    pass  # Nested inside a locked parent asset.
         follow = node.parm("follow_running")
         if follow is not None and follow.eval():
             node.hdaModule().toggle_follow_running({"node": node}, restoring=True)

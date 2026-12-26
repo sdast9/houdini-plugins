@@ -1,9 +1,18 @@
+def _unassigned_side(values):
+    # GeometryLoader.cpp returns INT_MAX when no boundary selection matched.
+    # In a Houdini float32 attribute that rounds to 2**31.
+    return (values == 2147483647) | (values == 2147483648)
+
+
 def _scan_reduced(node, mesh, field, reduction):
     """Per-point displayed scalar for one mesh -- mirrors the color VEX."""
     raw = _mesh_field(mesh, field)
     if raw is None:
         return None
-    return np.asarray(_reduce_array(raw, reduction), dtype=np.float64)
+    reduced = np.asarray(_reduce_array(raw, reduction), dtype=np.float64)
+    if field == "sidesets":
+        return np.where(_unassigned_side(reduced), np.nan, reduced)
+    return reduced
 
 
 _REFERENCE_CACHE = OrderedDict()
@@ -261,7 +270,7 @@ def _scan_frames(node, path, frames=None):
     except (OSError, ET.ParseError, VtuParseError, ValueError):
         reference_topo, reference_reduced = None, None
     reference_mode = _menu_token(node, "reference_mode")
-    smooth = bool(node.evalParm("smooth_field"))
+    smooth = field != "sidesets" and bool(node.evalParm("smooth_field"))
     visible = _visible_body_set(node)
     inverse = None
     geometry_key = None
@@ -325,7 +334,7 @@ def _build_block_geometry(mesh, block_name, slug, colors, values, components):
     block.setPointStringAttribValues("pvd_block", (block_name,) * n)
 
     if values is not None:
-        name = f"{slug}_{mesh['_field_name']}"
+        name = f"readpvd_{slug}_{mesh['_field_name']}"
         if components == 1:
             block.addAttrib(hou.attribType.Point, name, 0.0,
                             create_local_variable=False)
@@ -397,58 +406,297 @@ def _sample_ramp_vectorized(ramp, normalized, finite, invalid_rgb,
     return colors
 
 
+_OVERLAY_SYMBOLS = {"Volume": "tetrahedra", "Surface": "dots",
+                    "Contact": "diamonds", "Points": "boxes"}
+_OVERLAY_SAMPLE_CACHE = OrderedDict()
+
+
+def _requested_overlays(asset):
+    if not asset.evalParm("show_multi_blocks"):
+        return []
+    primary = _source_block_token(asset)
+    return [name for name in _OVERLAY_SYMBOLS
+            if name != primary and asset.evalParm(f"multi_{name.lower()}_show")]
+
+
+def _overlay_mask(asset, mesh, positions, field):
+    """Cull by the sample center. Never cut, fill or interpolate a marker."""
+    mask = None
+    visible = _visible_body_set(asset)
+    if visible is None and asset.evalParm("visible_bodies").strip():
+        raise ValueError("check the body IDs in Visible Bodies")
+    if visible is not None:
+        body = mesh["point_data"].get("body_ids")
+        if body is None or np.size(body) != len(positions):
+            raise ValueError("no body IDs for Visible Bodies")
+        mask = np.isin(np.rint(np.asarray(body).ravel()), list(visible))
+    if field == "sidesets":
+        ids = _mesh_point_field(mesh, field)
+        if ids is None or ids.size != len(positions):
+            raise ValueError("missing field sidesets")
+        assigned = ~_unassigned_side(ids.ravel())
+        mask = assigned if mask is None else mask & assigned
+    mode = asset.evalParm("clip_mode")
+    if mode:
+        normal = np.asarray(asset.evalParmTuple("clip_direction"))
+        length = np.linalg.norm(normal)
+        if not length:
+            raise ValueError("set a nonzero Clip Direction")
+        normal = normal / length
+        origin = asset.evalParmTuple("clip_origin")
+        distance = positions @ normal - np.dot(origin, normal)
+        if mode == 2:
+            keep = np.abs(distance) <= 0.5 * asset.evalParm("slice_thickness")
+        else:
+            above = _menu_token(asset, "clip_keep") == "above"
+            keep = distance >= 0 if above else distance <= 0
+        mask = keep if mask is None else mask & keep
+    return mask
+
+
+def _overlay_positions(mesh, deformed):
+    positions = np.asarray(mesh["points"], dtype=np.float64)
+    at_rest = bool(deformed)
+    if deformed:
+        for key in ("solution", "displacement"):
+            array = mesh["point_data"].get(key)
+            if array is not None and array.ndim == 2 and array.shape[1] in (2, 3):
+                positions = positions + _point_vectors(mesh, key)
+                at_rest = False
+                break
+    if not np.isfinite(positions).all():
+        raise ValueError("nonfinite display coordinates")
+    _check_display_points({"points": positions})
+    return positions, at_rest
+
+
+def _balanced_rows(mesh, rows, count, limit):
+    """Give small bodies a fair share before spending the remaining budget."""
+    uniform = np.linspace(0, count - 1, limit, dtype=np.intp)
+    body = mesh["point_data"].get("body_ids")
+    if body is None or np.size(body) != len(mesh["points"]):
+        return uniform
+    ids = np.asarray(body).ravel()
+    if rows is not None:
+        ids = ids[rows]
+    if not np.isfinite(ids).all() or ids.min() == ids.max():
+        return uniform
+
+    # Points usually arrive grouped by body. Only sort interleaved data,
+    # retaining file order within each ID so scrubbing is deterministic.
+    ids = np.rint(ids)
+    order = None
+    if (ids[1:] < ids[:-1]).any():
+        order = np.argsort(ids, kind="stable")
+        ids = ids[order]
+    starts = np.r_[0, np.flatnonzero(ids[1:] != ids[:-1]) + 1]
+    sizes = np.diff(np.r_[starts, count])
+    if len(sizes) >= limit:
+        selected = starts[np.linspace(0, len(starts) - 1, limit, dtype=np.intp)]
+    else:
+        remaining = limit
+        chunks = []
+        for i, group in enumerate(np.argsort(sizes, kind="stable")):
+            take = min(sizes[group], remaining // (len(sizes) - i))
+            start = starts[group]
+            chunks.append(np.linspace(start, start + sizes[group] - 1, take,
+                                      dtype=np.intp))
+            remaining -= take
+        selected = np.concatenate(chunks)
+    return np.sort(selected if order is None else order[selected])
+
+
+def _overlay_rows(asset, mesh, positions, limit, field):
+    mask = _overlay_mask(asset, mesh, positions, field)
+
+    rows = np.flatnonzero(mask) if mask is not None else None
+    count = len(positions) if rows is None else len(rows)
+    if 0 < limit < count:
+        sample = _balanced_rows(mesh, rows, count, limit)
+        rows = sample if rows is None else rows[sample]
+    elif rows is None:
+        rows = np.arange(count)
+    # Per-element copies of a vertex can carry different discontinuous
+    # values. Keep the first sampled row at each displayed position, never
+    # average body IDs, side sets or stresses. Preserve original row order.
+    _, first = np.unique(positions[rows].astype(np.float32), axis=0,
+                         return_index=True)
+    return rows[np.sort(first)], count
+
+
+def _overlay_data(asset, path, file, field):
+    """Cache only compact, uncolored samples, never views into full meshes.
+
+    48 x 4096 x (3 coordinates + 9 components + 1 row ID) x 8 bytes
+    bounds array storage below 20 MiB across readers. Filtered previews
+    use the full mesh directly to avoid reusing the wrong section.
+    """
+    limit = int(asset.evalParm("multi_marker_limit"))
+    deformed = asset.evalParm("show_deformed")
+    cacheable = (0 < limit <= 4096 and asset.evalParm("cache")
+                 and not asset.evalParm("clip_mode")
+                 and not asset.evalParm("visible_bodies").strip())
+    if cacheable:
+        key = (os.path.abspath(path), _file_key(file), field, deformed, limit)
+        if key in _OVERLAY_SAMPLE_CACHE:
+            _OVERLAY_SAMPLE_CACHE.move_to_end(key)
+            return _OVERLAY_SAMPLE_CACHE[key]
+    mesh = read_mesh_cached(file)
+    positions, at_rest = _overlay_positions(mesh, deformed)
+    rows, count = _overlay_rows(asset, mesh, positions, limit, field)
+    values = None
+    if field:
+        values = _mesh_point_field(mesh, field)
+        if values is None:
+            raise ValueError(f"missing field {_display_name(field)}")
+        values = values[rows]
+        if values.ndim != 1 and (values.ndim != 2 or values.shape[1] not in (1, 2, 3, 9)):
+            raise ValueError("unsupported field shape")
+    data = positions[rows], rows, count, values, at_rest, len(positions)
+    if cacheable:
+        _OVERLAY_SAMPLE_CACHE[key] = data
+        if len(_OVERLAY_SAMPLE_CACHE) > 48:
+            _OVERLAY_SAMPLE_CACHE.popitem(last=False)
+    return data
+
+
+def fit_overlay_range(kwargs):
+    """Fit all eligible rows, including unsampled extrema and duplicates."""
+    asset = kwargs["node"]
+    slug = kwargs["parm"].name().removeprefix("multi_").removesuffix("_fit")
+    target = asset.parmTuple(f"multi_{slug}_range")
+    if any(p.keyframes() or p.isLocked() or p.getReferencedParm() != p
+           for p in target):
+        _message("This range is locked, animated or linked. Its values have been kept.")
+        return
+    try:
+        mesh = load_block(asset.evalParm("PVD_file"), entry_index(asset),
+                          slug.title(), fallback=False)
+        if mesh is None:
+            raise ValueError("block unavailable at this step")
+        field = asset.evalParm(f"multi_{slug}_field").strip()
+        values = _mesh_point_field(mesh, field) if field else None
+        if values is None:
+            raise ValueError("choose an available field")
+        positions, _ = _overlay_positions(mesh, asset.evalParm("show_deformed"))
+        mask = _overlay_mask(asset, mesh, positions, field)
+        reduced = _reduce_array(values, _menu_token(asset, f"multi_{slug}_reduction"))
+        finite = np.isfinite(reduced)
+        if mask is not None:
+            finite &= mask
+        if not finite.any():
+            raise ValueError("no finite values in the selected bodies and section")
+        lo = float(reduced.min(where=finite, initial=np.inf))
+        hi = float(reduced.max(where=finite, initial=-np.inf))
+        if lo == hi:
+            lo, hi = (0., 1.) if lo == 0. else (min(lo, 0.), max(hi, 0.))
+        target.set((lo, hi))
+    except (OSError, ET.ParseError, VtuParseError, ValueError, OverflowError,
+            hou.OperationFailed) as exc:
+        _message(f"Cannot fit {slug.title()} range - {exc}")
+
+
+def _overlay_samples(asset, path, file, name):
+    slug = name.lower()
+    field = asset.evalParm(f"multi_{slug}_field").strip()
+    positions, rows, count, values, at_rest, total = _overlay_data(asset, path, file, field)
+    if not len(rows):
+        return None, "no samples in view", None
+    components = 0
+    label = "white"
+    flat = False
+    if values is not None:
+        components = 1 if values.ndim == 1 else values.shape[1]
+        reduction = _menu_token(asset, f"multi_{slug}_reduction")
+        reduced = _reduce_array(values, reduction)
+        low, high = asset.evalParmTuple(f"multi_{slug}_range")
+        if not (math.isfinite(low) and math.isfinite(high)):
+            raise ValueError("set a finite range")
+        flat = abs(high - low) <= 1e-20
+        ramp = asset.parm(f"multi_{slug}_ramp").evalAsRamp()
+        invalid = asset.evalParmTuple("invalid_color")
+        if flat:
+            colors = np.tile(ramp.lookup(.5), (len(rows), 1))
+            colors[~np.isfinite(reduced)] = invalid
+        else:
+            normalized = np.clip((reduced - low) / (high - low), 0.0, 1.0)
+            colors = _sample_ramp_vectorized(ramp, normalized, np.isfinite(reduced), invalid)
+        label = "Assigned sidesets" if field == "sidesets" else _field_label(field, components)
+        if components > 1:
+            suffix = ("norm" if reduction == "magnitude"
+                      else reduction.upper() * (2 if components == 9 else 1))
+            label += " " + suffix
+        label += f" [{low:g}]" if flat else f" [{low:g}, {high:g}]"
+    else:
+        colors = np.ones((len(rows), 3))
+
+    # Only the anchors enter the SOP. Avoid constructing millions of
+    # auxiliary tets just to discard their faces. A reserved field prefix
+    # prevents a scalar overlay from replacing a same-named primary vector.
+    samples = dict(points=positions, cells={}, _field_name=field)
+    block = _build_block_geometry(samples, name, slug, colors, values, components)
+    limit = asset.evalParm("multi_marker_limit")
+    density = min(total, limit) if limit else total
+    # Each layer gets its own density adjustment. Clipping a slice or
+    # hiding bodies must not change the size of the remaining symbols.
+    budget = {"Surface": 1600, "Volume": 540, "Contact": 350, "Points": 250}
+    scale = max(0.20, min(1., math.sqrt(budget[name] / density)))
+    block.addAttrib(hou.attribType.Point, "readpvd_marker_scale", 1.)
+    _set_floats(block.setPointFloatAttribValuesFromString, "readpvd_marker_scale",
+                np.full(len(rows), scale))
+    block.addAttrib(hou.attribType.Point, "readpvd_block_row", -1)
+    block.setPointIntAttribValuesFromString(
+        "readpvd_block_row", rows.astype(np.int32).tobytes())
+    number = str(len(rows)) if len(rows) == count else f"{len(rows)}/{count}"
+    rest = " (rest)" if at_rest else ""
+    symbol = _OVERLAY_SYMBOLS[name] + rest
+    return block, f"{number} {symbol} | {label}", (name, symbol, label, flat)
+
+
 def cook_multi_blocks(node):
-    """Generate optional supplementary PVD blocks with independent colors."""
+    """Build each optional layer independently and retain useful siblings."""
     geo = node.geometry()
     asset = node.parent()
     path = asset.evalParm("PVD_file")
-    if not path:
+    wanted = _requested_overlays(asset)
+    if not path or not wanted:
         return
+    step = entry_index(asset)
+    lines = []
+    keys = []
+    warnings = []
+    for name in wanted:
+        try:
+            file = _frame_block_paths(path, step).get(name)
+            if not file or not os.path.isfile(file):
+                raise ValueError("unavailable at this step")
+            block, status, key = _overlay_samples(asset, path, file, name)
+            if block is not None:
+                geo.merge(block)
+                keys.append(key)
+            lines.append(f"{name}  {status}")
+        except (OSError, ET.ParseError, VtuParseError, ValueError, OverflowError,
+                hou.OperationFailed) as exc:
+            detail = " ".join(str(exc).split())[:125] or "unreadable block"
+            warning = f"{name} skipped - {detail}"
+            lines.append(warning)
+            warnings.append(warning)
+    geo.addAttrib(hou.attribType.Global, "readpvd_layer_status", "")
+    geo.setGlobalAttribValue("readpvd_layer_status", "\n".join(lines))
+    geo.addAttrib(hou.attribType.Global, "readpvd_layer_keys", "")
+    geo.setGlobalAttribValue("readpvd_layer_keys", json.dumps(keys))
+    if warnings:
+        raise hou.NodeWarning("\n".join(warnings))
+
+
+def multi_block_status(asset):
+    """Read the same cook that supplies the view. No second file load."""
     primary = _source_block_token(asset)
-    # Only parse if at least one supplementary block is actually requested.
-    wanted = [name for name in ("Volume", "Surface", "Contact", "Points")
-              if name != primary
-              and asset.parm(f"multi_{name.lower()}_show") is not None
-              and asset.evalParm(f"multi_{name.lower()}_show")]
-    if not wanted:
-        return
-    blocks = load_frame(path, entry_index(asset), blocks=wanted)
-    invalid_rgb = tuple(float(c) for c in asset.evalParmTuple("invalid_color"))
-
-    for block_name, mesh in blocks.items():
-        if block_name not in wanted:
-            continue
-        slug = block_name.lower()
-        positions = np.asarray(mesh["points"], dtype=np.float64)
-        solution = _solution_vectors(mesh) if asset.evalParm("show_deformed") else None
-        if solution is not None:
-            positions = positions + solution
-        # _build_block_geometry reads positions back from the mesh dict; keep
-        # the (possibly deformed) copy local without mutating the cache.
-        mesh = dict(mesh, points=positions)
-
-        field = asset.evalParm(f"multi_{slug}_field")
-        values = _mesh_point_field(mesh, field) if field else None
-        components = (0 if values is None else
-                      1 if np.asarray(values).ndim == 1 else values.shape[1])
-        if values is None:
-            colors = np.ones((len(positions), 3), dtype=np.float64)
-        else:
-            reduced = np.asarray(_reduce_array(
-                values, _menu_token(asset, f"multi_{slug}_reduction")),
-                dtype=np.float64)
-            low, high = asset.evalParmTuple(f"multi_{slug}_range")
-            denom = high - low
-            finite = np.isfinite(reduced)
-            if abs(denom) < 1e-20:
-                normalized = np.full(len(reduced), 0.5, dtype=np.float64)
-            else:
-                normalized = np.clip((reduced - low) / denom, 0.0, 1.0)
-            ramp = asset.parm(f"multi_{slug}_ramp").evalAsRamp()
-            colors = _sample_ramp_vectorized(
-                ramp, normalized, finite, invalid_rgb)
-        mesh["_field_name"] = field
-        geo.merge(_build_block_geometry(
-            mesh, block_name, slug, colors, values, components))
-
-
+    if not _requested_overlays(asset):
+        return f"Primary only - {primary}"
+    hou.frame()
+    source = asset.node("multi_block_display")
+    geo = source.geometry() if source else None
+    status = (geo.attribValue("readpvd_layer_status") if geo is not None
+              and geo.findGlobalAttrib("readpvd_layer_status") else "No samples")
+    return f"Legend and probe - {primary}\n{status}"

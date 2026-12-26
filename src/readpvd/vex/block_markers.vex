@@ -1,0 +1,75 @@
+// Use shaded symbols. Houdini replaces the color of selected wire curves
+// with the selection highlight. No source polygons enter this stream.
+function int marker_point(int source; vector xyz) {
+    int p = addpoint(0, source);
+    setpointattrib(0, "P", p, xyz);
+    return p;
+}
+function void marker_face(int pts[]; string block, group) {
+    int face = addprim(0, "poly", pts);
+    setprimattrib(0, "pvd_block", face, block);
+    setprimgroup(0, group, face, 1);
+}
+
+string block = s@pvd_block;
+string group = "readpvd_block_" + tolower(block);
+float span = max(getbbox_size(1));
+if (span <= 0) span = max(getbbox_size(0));
+if (span <= 0) span = 1;
+float r = span * chf("../multi_marker_size");
+// Reduce occlusion when a dense layer covers a small part of the view.
+// Keep the footprint independent of body, section and field selections.
+r *= f@readpvd_marker_scale;
+vector corners[];
+int faces[];
+int sides = 3;
+float opening = 0;
+if (block == "Volume") {
+    corners = array({1,1,1}, {-1,-1,1}, {1,-1,-1}, {-1,1,-1});
+    faces = array(0,1,2, 0,3,1, 0,2,3, 1,3,2);
+    opening = 0.55;
+    r *= 0.0045;
+} else if (block == "Points") {
+    corners = array({1,1,1}, {-1,1,1}, {-1,-1,1}, {1,-1,1},
+                    {1,1,-1}, {-1,1,-1}, {-1,-1,-1}, {1,-1,-1});
+    faces = array(0,1,2,3, 4,7,6,5, 0,4,5,1, 1,5,6,2, 2,6,7,3, 3,7,4,0);
+    sides = 4;
+    opening = 0.76;
+    r *= 0.008;
+} else {
+    corners = array({1,0,0}, {0,1,0}, {-1,0,0}, {0,-1,0}, {0,0,1}, {0,0,-1});
+    faces = array(0,1,4, 1,2,4, 2,3,4, 3,0,4, 1,0,5, 2,1,5, 3,2,5, 0,3,5);
+    if (block == "Contact") {
+        opening = 0.48;
+        r *= 0.010;
+    } else {
+        r *= 0.0026;
+    }
+}
+// Even when all four data sets share nodes, the centers, radii and
+// openings let smaller symbols show through the larger ones.
+int outer[];
+foreach (vector delta; corners)
+    append(outer, marker_point(@ptnum, @P + r * delta));
+for (int i = 0; i < len(faces); i += sides) {
+    int ids[] = faces[i:i+sides];
+    vector a = corners[ids[0]];
+    if (dot(a, cross(corners[ids[1]] - a, corners[ids[2]] - a)) > 0)
+        ids = reverse(ids);
+    if (opening == 0.0) {
+        marker_face(array(outer[ids[0]], outer[ids[1]], outer[ids[2]]), block, group);
+        continue;
+    }
+    vector center = 0;
+    foreach (int id; ids) center += corners[id] / sides;
+    int inner[];
+    foreach (int id; ids) {
+        vector offset = lerp(center, corners[id], opening);
+        append(inner, marker_point(@ptnum, @P + r * offset));
+    }
+    for (int j = 0; j < sides; ++j) {
+        int k = (j + 1) % sides;
+        marker_face(array(outer[ids[j]], outer[ids[k]], inner[k], inner[j]), block, group);
+    }
+}
+removepoint(0, @ptnum);

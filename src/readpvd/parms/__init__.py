@@ -29,14 +29,20 @@ def build_parm_templates():
 
     hidden_flags = ["has_solution_data", "has_glyph_data", "has_multibody",
                     "has_fiber_data"]
-    hidden_flags += [f"has_block_{slug}"
-                     for slug in ("volume", "surface", "contact", "points")]
     for name in hidden_flags:
         flag = hou.ToggleParmTemplate(
             name, name, default_value=False,
             help="Internal, hidden: set on load to record whether this kind "
                  "of data exists, so the controls that need it can be "
                  "enabled or disabled.")
+        flag.hide(True)
+        ptg.append(flag)
+    for block in ("Volume", "Surface", "Contact", "Points"):
+        flag = hou.ToggleParmTemplate(
+            f"has_block_{block.lower()}", f"Has {block}",
+            default_expression=f"hou.pwd().hdaModule().block_available(hou.pwd(), '{block}')",
+            default_expression_language=hou.scriptLanguage.Python,
+            help="Internal. Follows the VTM at the displayed step.")
         flag.hide(True)
         ptg.append(flag)
     return ptg

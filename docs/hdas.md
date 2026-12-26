@@ -431,10 +431,47 @@ a **Topology Frame** that contains the selected block.
   required data is unavailable. Operations that must scan the whole sequence
   (Auto Range: All Frames, the all-frames scopes) and Remeshing Mode are
   labelled to set expectations, as their cost is inherent.
-* Optional **multi-block display** merges supplementary Volume, Surface,
-  Contact, and Points blocks with the primary result. Each supplementary block
-  has independent visibility, field, reduction, range, ramp, and geometry
-  group.
+* **Multi-Block** keeps one shaded mesh. On **Main**, choose the **Source
+  Block** for full-resolution inspection, the probe, comparison, section
+  caps and main legend. Turn on **Show Additional PVD Blocks** and select
+  the other blocks to draw their samples as colored markers. For example,
+  shade Volume by displacement and show Contact Forces as diamonds. Use
+  **Fit Contact Range to This Step** to set the diamond colors independently.
+  Surface uses dots, Points uses boxes and Volume uses hollow tetrahedra.
+  The viewport legend adds separate marker keys when they fit. Toggle
+  **Show Marker Keys with Viewport Legend** to hide them. The **Layers**
+  readout lists each field, range, count and any skipped layers.
+  * Marker colors use a separate linear ramp per block. Scalar values retain
+    their sign. For vectors select a magnitude or component. For 3×3 tensors
+    the same choices give the Frobenius norm or a diagonal entry. Marker size
+    carries no physical meaning. Equal range limits give one midpoint color
+    on the mesh, markers and corresponding legends. Show Deformed uses
+    a layer's own displacement when present. Layers without one stay at rest.
+  * **Visible Bodies** filters tagged samples and hides untagged layers
+    during filtering. Clip and Slice test sample centers. If a distant block
+    puts the scene center outside the primary bounds, the default cut starts
+    at the primary center. A missing block, unreadable mesh, nonfinite
+    position or missing field skips just that layer. Its controls retain
+    their settings for the next valid step.
+    Sideset markers omit PolyFEM's unassigned boundary ID. As a primary
+    field, sidesets keep their raw IDs, skip smoothing and use **Unavailable
+    Field Color** for unassigned faces. Range fitting excludes that ID.
+  * **Max Markers per Block** defaults to 3,000. The reader divides the
+    budget among visible bodies, reallocates spare capacity, then samples
+    in file order within each body. Untagged blocks use file order alone.
+    Only the first sampled row at an identical displayed position gets a
+    marker. **Layers** shows displayed markers / eligible rows when they
+    differ. A limit of zero considers every eligible row and may use
+    substantial memory. **Fit Range** includes all eligible finite values
+    before sampling. Switch Source Block to inspect a block in full.
+  * In older scenes, supplementary meshes now appear as markers. Field,
+    range and ramp choices carry over. The output groups
+    `readpvd_block_<block>` contain the marker geometry. The internal
+    `multi_block_display` SOP holds the exact sample centers with
+    `pvd_block`, zero-based `readpvd_block_row` and the selected field under
+    `readpvd_<block>_<field>` to avoid primary attribute collisions. Use
+    `OUT_result` for undecorated primary geometry. Marker vertices are
+    display geometry and should be excluded from quantitative analysis.
 * The embedded viewer state provides a **click probe** for positions, selected
   values, displacement, body/sideset IDs, principal values, block names, and
   reference comparison values. The probe picks the primary result only (it

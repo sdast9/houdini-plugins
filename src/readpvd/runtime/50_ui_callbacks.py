@@ -219,7 +219,8 @@ def _invalidate_pvd_aggregates(pvd_path):
     if not pvd_path:
         return
     path = os.path.abspath(pvd_path)
-    for cache in (_SEQUENCE_METADATA_CACHE, _FORCE_FRAME_CACHE, _REFERENCE_CACHE):
+    for cache in (_SEQUENCE_METADATA_CACHE, _FORCE_FRAME_CACHE, _REFERENCE_CACHE,
+                  _OVERLAY_SAMPLE_CACHE):
         for key in list(cache):
             if _cache_path(key) == path:
                 del cache[key]
