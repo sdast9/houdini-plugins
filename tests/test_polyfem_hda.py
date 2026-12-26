@@ -367,13 +367,18 @@ def main():
     resume_mod.read_params({"node": resume_node})
     assert resume_node.evalParm("resume_checkpoint") == checkpoint_path
     # Null checkpoint blocks are legal absence, not chained-get failures.
-    resume_mod._restore_output(resume_node, {"output": {"checkpoint": None}})
+    restored_warnings = []
+    resume_mod._restore_output(resume_node, {"output": {"checkpoint": None}},
+                               restored_warnings)
     assert resume_node.evalParm("restart_json") == 0
-    resume_mod._restore_output(resume_node, {"output": {"restart_json": "old.json"}})
+    resume_mod._restore_output(resume_node, {"output": {"restart_json": "old.json"}},
+                               restored_warnings)
     assert resume_node.evalParm("restart_json") == 1
     resume_mod._restore_output(resume_node, {"output": {"data": {
-        "diagnostic_state": "state.txt", "state": "../output/state_{:d}.hdf5"}}})
+        "diagnostic_state": "state.txt", "state": "../output/state_{:d}.hdf5"}}},
+        restored_warnings)
     assert resume_node.evalParm("state_file") == 1
+    assert not restored_warnings, restored_warnings
     # Importing a normal scene clears a stale resume selection.
     resume_node.parm("old_input_dir").set(input_dir)
     resume_mod.read_params({"node": resume_node})

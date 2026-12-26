@@ -23,6 +23,25 @@ higher-order mesh keeps all its nodes as points, so mid-edge nodes appear as
 loose points. Tetrahedra are positively oriented by Houdini's convention
 (`measuredvolume` > 0).
 
+== Finding problem cells ==
+
+__Mesh Summary__ lists the bounding-box dimensions in the file's own units.
+Use __Mesh Report__ next to Reload to read the full summary and copy it
+with its file path, including any quality warnings.
+Use the following primitive groups in a Blast or Group SOP to isolate
+individual issues. A group appears only if there are affected cells.
+
+* `msh_invalid_cells` contains nonpositive tetrahedra and hexahedra
+  with a detected nonpositive Jacobian.
+* `msh_uncertain_hexes` contains hexahedra whose validity could not be
+  established by the bounded subdivision check. Inspect them separately.
+* `msh_precision_loss` contains elements that collapse or invert when
+  stored in Houdini's float32 positions. Recenter near the origin and
+  reload the original mesh.
+
+Checks use corner geometry. They do not certify curved higher-order
+interiors. The original mesh file is unchanged.
+
 == Attributes ==
 
 :: `msh_pt_id` (point):

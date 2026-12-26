@@ -22,7 +22,6 @@ def build_main_tab():
         "refresh", "Refresh / Set Playbar",
         script_callback="hou.phm().refresh(kwargs)",
         script_callback_language=hou.scriptLanguage.Python,
-        join_with_next=True,
         help="Re-read the PVD file (e.g. while a simulation is still writing "
              "steps), rebuild the field menus, and optionally set the playbar "
              "range to the available time steps."))
@@ -33,7 +32,6 @@ def build_main_tab():
              "PolyFEM animation timeline you do not want overwritten."))
     main.addParmTemplate(hou.ToggleParmTemplate(
         "follow_running", "Follow Running Simulation", default_value=False,
-        join_with_next=True,
         script_callback="hou.phm().toggle_follow_running(kwargs)",
         script_callback_language=hou.scriptLanguage.Python,
         help="Periodically check the PVD file for new output steps while "
@@ -46,6 +44,8 @@ def build_main_tab():
         help="Seconds between checks while Follow Running Simulation is on.")
     follow_interval.setConditional(
         hou.parmCondType.DisableWhen, "{ follow_running == 0 }")
+    follow_interval.setConditional(
+        hou.parmCondType.HideWhen, "{ follow_running == 0 }")
     main.addParmTemplate(follow_interval)
     main.addParmTemplate(hou.MenuParmTemplate(
         "time_mapping", "Time Mapping", TIME_MAPPING_TOKENS,
@@ -108,6 +108,15 @@ def build_main_tab():
         "hou.phm().source_block_menu(kwargs)")
     source_block.setItemGeneratorScriptLanguage(hou.scriptLanguage.Python)
     main.addParmTemplate(source_block)
+    check = hou.ButtonParmTemplate(
+        "check_sequence", "Check Sequence",
+        script_callback="hou.phm().check_sequence(kwargs)",
+        script_callback_language=hou.scriptLanguage.Python,
+        help="Read the selected block once per output step to find missing files, "
+             "unreadable data and changes in mesh topology. This can take time on "
+             "large runs. Cancel with Esc. No files or display settings are changed.")
+    check.setConditional(hou.parmCondType.DisableWhen, '{ PVD_file == "" }')
+    main.addParmTemplate(check)
     avail = hou.StringParmTemplate(
         "availability_status", "Available Data", 1,
         default_value=("Select a PVD file to inspect its renderable data.",),
@@ -159,26 +168,21 @@ def build_main_tab():
         "cache", "Cache Frames", default_value=True,
         script_callback="hou.phm().toggle_cache(kwargs)",
         script_callback_language=hou.scriptLanguage.Python,
-        help="Keep each frame's imported data in memory once it has been "
-             "read, so returning to a frame never reads its file again. "
-             "Derived fields and every display setting (deformation, colors, "
-             "comparison, smoothing, visibility, glyphs, fibers, clipping) "
-             "are recalculated live from the cached data, so changing them "
-             "never re-reads the files. The cache is rebuilt automatically "
-             "when the PVD file, source block, topology mode, remeshing "
-             "settings or Display Boundary Surface Only change; Clear Cache "
-             "empties it, and so does turning this off. "
-             "Cached frames are limited by Cache Memory Limit."))
+        help="Keep the imported mesh and fields for faster scrubbing. "
+             "Revisiting a step already in memory reuses its data. Color, "
+             "deformation and clipping still update live. Old steps drop "
+             "out as the cache fills. Reference data and overlays may need "
+             "other files. Use Preload Playback to prepare a short interval, "
+             "or turn this off to release the frame cache."))
     cache_limit = hou.FloatParmTemplate(
         "cache_memory_gb", "Cache Memory Limit (GB)", 1,
         default_value=(0.0,), min=0.0, max=512.0,
-        help="Most memory the frame cache may use. A new node starts at the "
-             "system memory available when it was created; 0 = half of this "
-             "computer's memory. Each frame's size is measured when it is "
-             "cached, and once the limit is reached the oldest cached frames "
-             "are dropped first, so a long run of a large mesh does not push "
-             "the computer into swapping. Lower it if other programs need "
-             "the memory.")
+        help="Estimated budget for cached frames. A new node starts at the "
+             "system memory available when it was created. Zero uses half "
+             "of physical memory. The largest frame measured since Clear Cache "
+             "sets the estimated capacity. Houdini drops the oldest frames "
+             "first and keeps at least one. Parsed files and other Houdini "
+             "nodes also use memory. Lower this if other programs need room.")
     cache_limit.setConditional(hou.parmCondType.DisableWhen, "{ cache == 0 }")
     main.addParmTemplate(cache_limit)
     cache_status = hou.StringParmTemplate(
@@ -188,7 +192,7 @@ def build_main_tab():
         default_expression_language=(hou.scriptLanguage.Python,),
         help="Read-only: how many frames the cache holds and the memory "
              "they use, and how many fit within Cache Memory Limit at the "
-             "measured size of one frame. Clear Cache resets it to zero.")
+             "largest measured size since Clear Cache.")
     cache_status.setConditional(hou.parmCondType.DisableWhen, READ_ONLY)
     main.addParmTemplate(cache_status)
     memory_status = hou.StringParmTemplate(
@@ -213,11 +217,23 @@ def build_main_tab():
              "files, so the topology and frame stages read them again.")
     data_epoch.hide(True)
     main.addParmTemplate(data_epoch)
+    preload = hou.ButtonParmTemplate(
+        "preload_playback", "Preload Playback",
+        script_callback="hou.phm().preload_playback(kwargs)",
+        script_callback_language=hou.scriptLanguage.Python,
+        help="Read the steps in the playback range once for faster scrubbing. "
+             "The current frame stays put. Stops at the estimated cache limit, "
+             "low available memory or a missing step. Press Esc to stop early. "
+             "Narrow the playback range to focus on a particular interval.")
+    preload.setConditional(hou.parmCondType.DisableWhen,
+                           '{ cache == 0 } { follow_running == 1 } { PVD_file == "" }')
+    preload.setJoinWithNext(True)
+    main.addParmTemplate(preload)
     main.addParmTemplate(hou.ButtonParmTemplate(
         "clear_cache", "Clear Cache",
         script_callback="hou.phm().clear_cache(kwargs)",
         script_callback_language=hou.scriptLanguage.Python,
-        help="Drop every cached frame so the next frame change re-reads the "
-             "files. Use it after a simulation has been re-run into the same "
-             "output folder."))
+        help="Release the cooked frames and reset the size estimate. The "
+             "current frame may be cached again right away. Use Refresh / "
+             "Set Playbar after a simulation rewrites the same folder."))
     return main

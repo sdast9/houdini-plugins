@@ -92,24 +92,10 @@ def _surface_normals(family, xyz):
     return np.cross(np.roll(edges, 1, axis=1), edges)
 
 
-def _hex_jacobians(xyz):
-    # Trilinear hex Jacobian at each corner, plus the center. The corner
-    # derivatives are parallel-edge differences in the Gmsh reference hex.
-    dx = xyz[:, (1, 1, 2, 2, 5, 5, 6, 6)] - xyz[:, (0, 0, 3, 3, 4, 4, 7, 7)]
-    dy = xyz[:, (3, 2, 2, 3, 7, 6, 6, 7)] - xyz[:, (0, 1, 1, 0, 4, 5, 5, 4)]
-    dz = xyz[:, (4, 5, 6, 7, 4, 5, 6, 7)] - xyz[:, (0, 1, 2, 3, 0, 1, 2, 3)]
-    corners = _dot(np.cross(dx, dy), dz)
-    center = _dot(np.cross(dx.mean(axis=1), dy.mean(axis=1)), dz.mean(axis=1))
-    return np.column_stack((corners, center))
-
-
 def _rounded_damage(family, original, rounded, tet_volume):
     if family == "tet":
         valid = np.isfinite(tet_volume) & (tet_volume > 0.0)
         signed = _tet_volume6(rounded)
-    elif family == "hex":
-        valid = (_hex_jacobians(original) > 0.0).all(axis=1)
-        signed = _hex_jacobians(rounded).min(axis=1)
     elif family == "line":
         edge = original[:, 1] - original[:, 0]
         valid = _dot(edge, edge) > 0.0
@@ -119,11 +105,16 @@ def _rounded_damage(family, original, rounded, tet_volume):
         reference = normals.sum(axis=1, keepdims=True)
         valid = (_dot(normals, reference) > 0.0).all(axis=1)
         signed = _dot(_surface_normals(family, rounded), reference).min(axis=1)
-    return np.count_nonzero(valid & (~np.isfinite(signed) | (signed <= 0.0)))
+    return valid & (~np.isfinite(signed) | (signed <= 0.0))
 
 
-def _primary_quality(points, cells, primary):
-    inverted_tets = roundoff_damage = 0
+def _primary_quality(points, cells, primary, groups=None):
+    """Record sparse indices in build_prims order, never in MSH file order."""
+    def collect(name, mask, start):
+        if groups is not None and mask.any():
+            groups.setdefault(name, []).extend((start + np.flatnonzero(mask)).tolist())
+
+    inverted_tets = roundoff_damage = offset = 0
     # Only coordinates are rounded. Evaluate geometry in float64 in both
     # passes so the second pass isolates the effect of storing Houdini P.
     with np.errstate(over="ignore", invalid="ignore", under="ignore"):
@@ -136,12 +127,32 @@ def _primary_quality(points, cells, primary):
                 tet_volume = None
                 if family == "tet":
                     tet_volume = _tet_volume6(original)
-                    inverted_tets += np.count_nonzero(
-                        ~np.isfinite(tet_volume) | ~(tet_volume > 0.0))
+                    invalid = ~np.isfinite(tet_volume) | (tet_volume <= 0.0)
+                    inverted_tets += np.count_nonzero(invalid)
+                    collect("invalid", invalid, offset + start)
+                elif family == "hex":
+                    orientation = np.ones(len(indices))
+                    invalid, uncertain = _hex_inversion_certificate(original, orientation)
+                    collect("invalid", invalid, offset + start)
+                    collect("uncertain", uncertain, offset + start)
                 rounded = rounded_points[indices].astype(np.float64)
-                if not np.array_equal(original, rounded):
-                    roundoff_damage += _rounded_damage(family, original, rounded, tet_volume)
+                if np.array_equal(original, rounded):
+                    continue
+                if family == "hex":
+                    damaged, _ = _hex_inversion_certificate(rounded, orientation)
+                    damaged &= ~(invalid | uncertain)
+                else:
+                    damaged = _rounded_damage(family, original, rounded, tet_volume)
+                roundoff_damage += np.count_nonzero(damaged)
+                collect("precision", damaged, offset + start)
+            offset += len(corners)
     return inverted_tets, roundoff_damage
+
+
+def _load_error(inner):
+    errors = inner.errors()
+    detail = errors[0].strip().splitlines()[-1] if errors else "Check the file path and format."
+    return f"Mesh failed to load. {detail}"
 
 
 def mesh_summary_text(node):
@@ -163,7 +174,23 @@ def mesh_summary_text(node):
             return str(geo.attribValue("msh_summary"))
     except hou.Error:
         pass
-    return "Mesh failed to load; check node errors."
+    return _load_error(inner)
+
+
+def mesh_report(kwargs):
+    """Show the whole summary independent of parameter pane width."""
+    node = kwargs["node"]
+    summary = mesh_summary_text(node)
+    text = summary + "\n\n" + node.evalParm("File")
+    if hou.isUIAvailable():
+        choice = hou.ui.displayMessage(summary, title="Mesh Report", details=node.evalParm("File"),
+                                       buttons=("Close", "Copy Report"),
+                                       default_choice=0, close_choice=0)
+        if choice == 1:
+            hou.ui.copyTextToClipboard(text)
+    else:
+        print(text)
+    return text
 
 
 def _polyfem_compatibility_warnings(cells, mesh_dim, max_tag):
@@ -242,7 +269,11 @@ def cook(node):
             f"Cannot shift Entity tags by +1: physical tag {_INT32_MAX} "
             "would overflow Houdini's signed Int32 Entity attribute.")
 
-    geo.createPoints(np.ascontiguousarray(points, dtype=np.float64))
+    low, high = points.min(axis=0), points.max(axis=0)
+    if np.maximum(np.abs(low), np.abs(high)).max() > np.finfo(np.float32).max:
+        raise hou.NodeError("MSH coordinates exceed Houdini's float32 position range. "
+                            "Recenter or rescale the mesh in the source application.")
+    _create_mesh_points(geo, points)
     geo.addAttrib(hou.attribType.Point, "msh_pt_id", -1, create_local_variable=False)
     geo.setPointIntAttribValuesFromString(
         "msh_pt_id", tags.astype(np.int32).tobytes(), int_type=hou.numericData.Int32)
@@ -333,11 +364,23 @@ def cook(node):
             np.ascontiguousarray((~used_points).astype(np.int32)).tobytes(),
             int_type=hou.numericData.Int32)
 
-    n_inverted_tets, n_roundoff_damage = _primary_quality(points, cells, primary)
+    quality = {}
+    n_inverted_tets, n_roundoff_damage = _primary_quality(points, cells, primary, quality)
+    for kind, indices in quality.items():
+        put("__msh_" + kind, indices, 1)
+    n_invalid = len(quality.get("invalid", ()))
+    n_invalid_hexes = n_invalid - n_inverted_tets
+    n_uncertain = len(quality.get("uncertain", ()))
+    for name, value in (("msh_invalid_cell_count", n_invalid),
+                        ("msh_uncertain_hex_count", n_uncertain),
+                        ("msh_precision_loss_count", n_roundoff_damage)):
+        geo.addAttrib(hou.attribType.Global, name, 0, create_local_variable=False)
+        geo.setGlobalAttribValue(name, int(value))
     roundoff_warning = (
         f"{n_roundoff_damage:,} element(s) valid in the float64 MSH collapse or "
         "invert in Houdini's float32 P. The Direct SOP path sends these rounded "
-        "coordinates to the solver. Recenter the mesh near the origin before import."
+        "coordinates to the solver. Inspect msh_precision_loss. "
+        "Recenter the mesh near the origin before import."
     ) if n_roundoff_damage else ""
 
     supported = set(primary)
@@ -394,6 +437,7 @@ def cook(node):
     summary_lines = [
         f"MSH {version_txt} | {mesh_dim}D | {n_points:,} nodes | "
         + ", ".join(elem_parts),
+        "Size (X × Y × Z, file units)  " + " × ".join(f"{v:.6g}" for v in high - low),
         f"Physical groups ({len(prim_tags)}): " + ", ".join(group_labels),
     ]
     flags = []
@@ -407,10 +451,15 @@ def cook(node):
         flags.append(f"{n_loose:,} loose/higher-order nodes (group: msh_loose_nodes)")
     if n_inverted_tets:
         flags.append(f"WARNING: {n_inverted_tets:,} inverted/zero-volume tets")
+    if n_invalid_hexes:
+        flags.append(f"WARNING: {n_invalid_hexes:,} hexes with a nonpositive Jacobian")
+    if n_invalid:
+        flags.append("Inspect primitive group msh_invalid_cells")
+    if n_uncertain:
+        flags.append(f"{n_uncertain:,} hexes need review (msh_uncertain_hexes)")
     if duplicates:
         flags.append(f"WARNING: {duplicates:,} duplicate MSH 2.2 elements")
-    if flags:
-        summary_lines.append(" | ".join(flags))
+    summary_lines.extend(flags)
     summary_lines.extend(group_notes)
     summary_lines.extend("WARNING: " + warning for warning in compatibility_warnings)
     if roundoff_warning:
@@ -436,4 +485,13 @@ def reload(kwargs):
     node = kwargs["node"]
     inner = node.node("read_msh")
     if inner is not None:
-        inner.cook(force=True)
+        try:
+            inner.cook(force=True)
+        except hou.OperationFailed:
+            # The Python SOP already holds the parser's actionable error.
+            # Keep it on the node without a second callback traceback.
+            if hou.isUIAvailable():
+                hou.ui.setStatusMessage(_load_error(inner), hou.severityType.Error)
+            return False
+        return True
+    return False

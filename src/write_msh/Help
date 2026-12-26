@@ -4,15 +4,33 @@
 #context: sop
 #internal: writeMSH::2
 
-Connect a tetrahedral SOP, choose **File to Save**, then click **Save to MSH**.
-The node passes through its input and writes only when you click the button.
+"""Writes solid tetrahedra to a Gmsh 2.2 text file and passes the input geometry through unchanged."""
 
-The file uses Gmsh 2.2 ASCII. Only solid tetrahedra are exported. Optional
-polygon faces emitted by Tet Conform or Tet Embed are skipped. **Flip
-elements?** fixes negative orientation for Gmsh and PolyFEM. Turn it off
-to keep the input vertex order.
+== Quick start ==
 
-A scalar integer primitive attribute named `class` assigns physical tags.
-If it is absent, the node looks for `Entity`, `entity` or `subdomain`.
-Tag 0 denotes an ungrouped region. If tags are negative, they receive a
-common offset to keep the regions distinct.
+# Connect the solid output of Tet Conform or Tet Embed.
+# Press __Check Mesh__ for a preview of the exported tags, orientation
+  changes and skipped faces. Use __Copy Report__ to keep the preview.
+  The check needs no destination and writes nothing.
+# Choose __File to Save__ and click __Save to MSH__. The mesh is validated
+  again before the file is replaced.
+
+__Fix Tet Orientation__ corrects negative tetrahedron orientation for Gmsh and
+PolyFEM. Turn it off to preserve vertex order. Accompanying surface
+polygons are skipped. The output contains only linear tetrahedra,
+even when a higher-order mesh was loaded in MSH Reader.
+
+== Region Attribute ==
+
+With `auto`, the first scalar integer primitive attribute among `class`,
+`Entity`, `entity` and `subdomain` supplies the region tags. If none
+exists, all tetrahedra get tag 0 (ungrouped). Negative tags are shifted
+together to keep the regions distinct. You can also enter an attribute
+name explicitly.
+
+When a mesh came from MSH Reader, choose `msh_physical_tag` to keep
+the original volume tags, including ungrouped 0, and their names from
+`msh_physical_names`. This does not restore boundary groups, higher-order
+connectivity or the original point numbering.
+
+See the [pipeline guide|https://github.com/sdast9/houdini-plugins/blob/main/docs/hdas.md].

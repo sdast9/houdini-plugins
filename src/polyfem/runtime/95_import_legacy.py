@@ -307,11 +307,6 @@ def _restore_solver(parent, data, legacy, warnings):
             if "dhat_epsilon_scale" in contact \
                     and parent.parm("dhat_epsilon_scale") is not None:
                 parms["dhat_epsilon_scale"] = contact["dhat_epsilon_scale"]
-            if "adaptive_barrier_stiffness_multiplier" in contact:
-                warnings.append(
-                    "solver.contact.adaptive_barrier_stiffness_multiplier has "
-                    "no current equivalent; the adaptive stiffness default was "
-                    "retained.")
         elif isinstance(stiffness, (int, float)):
             parms["barrier_mode"] = 2
             parms["barrier_stiffness"] = stiffness

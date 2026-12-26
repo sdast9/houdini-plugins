@@ -81,6 +81,13 @@ if _parm is not None:
         {[list(color) for color in _INFRARED_COLORS]}))
 """
 
+ON_DELETED_CODE = """\
+import hou
+if not hou.hipFile.isShuttingDown():
+    _node = kwargs["node"]
+    _node.hdaModule().release_instance(_node.sessionId())
+"""
+
 # Embed the helper so the event section is self-contained in the installed HDA.
 ON_LOADED_CODE = """\
 import hou

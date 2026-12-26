@@ -1,0 +1,12 @@
+// Shared by glyphs and fibers. Filter the model vertex before constructing
+// the line, so a section never changes its length, direction or arrowheads.
+if (chi("../limit_vectors") && chi("../clip_mode") != 0) {
+    vector section_normal = normalize(chv("../clip_direction"));
+    float distance_to_plane = dot(@P - chv("../clip_origin"), section_normal);
+    if (chi("../clip_mode") == 2) {
+        if (abs(distance_to_plane) > 0.5 * chf("../slice_thickness")) return;
+    } else if (chi("../clip_keep") == 0 ? distance_to_plane < 0
+                                        : distance_to_plane > 0) {
+        return;
+    }
+}

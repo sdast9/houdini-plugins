@@ -17,12 +17,15 @@ PARTS = [
     ("50_ui_callbacks", ("readpvd", "runtime", "50_ui_callbacks.py")),
     ("55_follow_state", ("readpvd", "runtime", "55_follow_state.py")),
     ("56_follow_updates", ("readpvd", "runtime", "56_follow_updates.py")),
+    ("57_playback", ("readpvd", "runtime", "57_playback.py")),
     ("60_force_curves", ("readpvd", "runtime", "60_force_curves.py")),
     ("65_export_mesh_quality", ("readpvd", "runtime", "65_export_mesh_quality.py")),
     ("70_export_deformed_mesh", ("readpvd", "runtime", "70_export_deformed_mesh.py")),
     ("75_export_units_fields", ("readpvd", "runtime", "75_export_units_fields.py")),
     ("80_export_regions", ("readpvd", "runtime", "80_export_regions.py")),
     ("85_export_data", ("readpvd", "runtime", "85_export_data.py")),
+    ("hex_quality", ("common", "hex_quality.py")),
+    ("mesh_points", ("common", "mesh_points.py")),
 ]
 
 # The old builder replaced each include marker in place. Preserve the source

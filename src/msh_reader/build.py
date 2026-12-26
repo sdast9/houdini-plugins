@@ -58,7 +58,7 @@ def _build(out_dir):
                   "tri_conn tri_entity tri_physical tri_order tri_group "
                   "quad_conn quad_entity quad_physical quad_order quad_group "
                   "line_conn line_entity line_physical line_order line_group "
-                  "mesh_dim",
+                  "mesh_dim __msh_invalid __msh_uncertain __msh_precision",
     })
     cleanup.setNextInput(element_attrs)
 
@@ -83,10 +83,18 @@ def _build(out_dir):
              "subdomains.")
     reload_parm = hou.ButtonParmTemplate(
         "reload", "Reload",
+        join_with_next=True,
         script_callback="hou.phm().reload(kwargs)",
         script_callback_language=hou.scriptLanguage.Python,
         help="Read the file again, e.g. after regenerating the mesh with "
              "the same name.")
+    report_parm = hou.ButtonParmTemplate(
+        "mesh_report", "Mesh Report",
+        script_callback="hou.phm().mesh_report(kwargs)",
+        script_callback_language=hou.scriptLanguage.Python,
+        help="Open the full mesh summary and quality warnings. Copy the report "
+             "to share mesh counts, dimensions and diagnostic group names.")
+    report_parm.setConditional(hou.parmCondType.DisableWhen, '{ File == "" }')
     surf_parm = hou.ToggleParmTemplate(
         "import_surfaces", "Import Physical Surfaces", default_value=False,
         help="Also load lower-dimensional physical boundary groups tagged in "
@@ -104,14 +112,16 @@ def _build(out_dir):
         default_expression=(
             "hou.pwd().hdaModule().mesh_summary_text(hou.pwd())",),
         default_expression_language=(hou.scriptLanguage.Python,),
-        tags={"editor": "1", "editorlines": "2-4"},
+        tags={"editor": "1", "editorlines": "3-8"},
         help="Read-only summary of the loaded Gmsh mesh: format version, "
-             "dimension, node and element counts, physical groups, loose "
-             "higher-order nodes, and basic inverted-tet quality check.")
+             "dimensions in file units, counts and physical groups. Select "
+             "msh_invalid_cells, msh_uncertain_hexes or msh_precision_loss "
+             "to inspect flagged primitives. Quality uses the corner geometry.")
     summary_parm.setConditional(
         hou.parmCondType.DisableWhen, "{ File != __msh_read_only_sentinel__ }")
     ptg.append(file_parm)
     ptg.append(reload_parm)
+    ptg.append(report_parm)
     ptg.append(surf_parm)
     ptg.append(groups_parm)
     ptg.append(summary_parm)

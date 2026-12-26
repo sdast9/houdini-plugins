@@ -175,20 +175,27 @@ def main():
     assert cost < 5.0, f"export took {cost:.2f} s"     # 11 s before
     print(f"PASS: export with per-element fibers in {cost:.2f} s")
 
-    # --- per-element data on a mixed tet/hex mesh is still refused --------
+    # The reader groups tets before hexes, while the solver uses file order.
+    # Accept mixed families only when their original order is unambiguous.
     mixed = os.path.join(work, "mixed.msh")
     write_mixed(mixed)
     other = hou.node("/obj").createNode(TYPE, "mixed")
     other.setParms({"working_dir": os.path.join(work, "mixed") + "/",
                     "file_location1": mixed})
     other.parm("file_location1").pressButton()
+    geometry = other.node("branch_1").geometry().freeze()
+    assert [prim.type() for prim in geometry.prims()] == [
+        hou.primType.Tetrahedron, hou.primType.Hexahedron]
+    order = other.hdaModule().solver_element_order
+    np.testing.assert_array_equal(order(geometry, expect_msh=True), [1, 0])
+    geometry.setPrimIntAttribValues("msh_element_order", [0, 0])
     try:
-        other.hdaModule()._check_single_element_family(other, 1)
+        order(geometry, expect_msh=True)
     except hou.NodeError as exc:
-        assert "mixes element types ([4, 8] vertices)" in str(exc), exc
+        assert "Invalid msh_element_order" in str(exc), exc
     else:
-        raise AssertionError("mixed tet/hex mesh accepted")
-    print("PASS: per-element data on a mixed tet/hex mesh is refused")
+        raise AssertionError("ambiguous element order was accepted")
+    print("PASS: mixed tet/hex data follows file order and rejects duplicate element indices")
     print("workdir:", work)
 
 

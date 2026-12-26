@@ -168,12 +168,22 @@ def test_bernstein_certificate(root, mod):
     translated = HEX + [1e6, -1e6, 1e6]
     mirrored = HEX * [-1, 1, 1]
     positive_after_split = square(.5, .01)
-    ambiguous = square(.25, .01)
+    # The previous single split could not certify the quarter-plane
+    # minimum. It is strictly positive, det J = (w - .25)^2 + .01.
+    positive_after_refinement = square(.25, .01)
+    narrow_fold = product(.123, .128)
+    # A non-dyadic minimum with a smaller gap still exhausts the bound.
+    ambiguous = square(1/3, 1e-12)
     nodes = np.array([center, quarter, translated, mirrored,
-                      positive_after_split, ambiguous])
-    inverted, unresolved = mod._hex_inversion_certificate(nodes, np.array([1, 1, 1, -1, 1, 1]))
-    np.testing.assert_equal(inverted, [True, True, False, False, False, False])
-    np.testing.assert_equal(unresolved, [False, False, False, False, False, True])
+                      positive_after_split, positive_after_refinement, narrow_fold, ambiguous])
+    inverted, unresolved = mod._hex_inversion_certificate(
+        nodes, np.array([1, 1, 1, -1, 1, 1, 1, 1]))
+    np.testing.assert_equal(inverted, [True, True, False, False, False, False, True, False])
+    np.testing.assert_equal(unresolved, [False, False, False, False, False, False, False, True])
+    np.testing.assert_allclose(mod._hex_jacobian_determinants(
+        positive_after_refinement[None], .5, .5, .25), [.01])
+    np.testing.assert_allclose(mod._hex_jacobian_determinants(
+        narrow_fold[None], .5, .5, .125), [-.000006])
 
     mesh = mod._mesh_from_arrays(HEX, np.arange(8), [8], [12], {}, {})
     topology = mod.volume_topology(mesh)
@@ -181,9 +191,12 @@ def test_bernstein_certificate(root, mod):
                 "file_corners": np.arange(8)[None], "is_hex": np.ones(1, dtype=bool),
                 "number": 1, "path": str(root / "my_hex.msh")}
     match = {"point_file_node": np.arange(8)}
-    for moved in (center, quarter):
+    for moved in (center, quarter, narrow_fold):
         check_raises(mod.ExportError, "elements 1 of my_hex.msh", mod.deformed_mesh_positions,
                      geometry, match, topology, moved - HEX, "simulation")
+    positions, _ = mod.deformed_mesh_positions(
+        geometry, match, topology, positive_after_refinement - HEX, "simulation")
+    np.testing.assert_allclose(positions, positive_after_refinement, atol=1e-15)
     check_raises(mod.ExportError, "indeterminate (possibly inverted",
                  mod.deformed_mesh_positions, geometry, match, topology,
                  ambiguous - HEX, "simulation")

@@ -22,11 +22,13 @@ PARTS = [
     ("75_check_setup_geo", ("polyfem", "runtime", "75_check_setup_geo.py")),
     ("76_check_setup_solver", ("polyfem", "runtime", "76_check_setup_solver.py")),
     ("80_runner", ("polyfem", "runtime", "80_runner.py")),
+    ("81_solver_info", ("polyfem", "runtime", "81_solver_info.py")),
     ("85_import_core", ("polyfem", "runtime", "85_import_core.py")),
     ("90_import_materials", ("polyfem", "runtime", "90_import_materials.py")),
     ("95_import_legacy", ("polyfem", "runtime", "95_import_legacy.py")),
     ("96_import_apply", ("polyfem", "runtime", "96_import_apply.py")),
     ("sop_msh_writer", ("common", "sop_msh_writer.py")),
+    ("hex_quality", ("common", "hex_quality.py")),
 ]
 
 # The parts preserve the original source byte for byte, with no include gaps.

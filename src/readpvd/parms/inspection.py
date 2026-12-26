@@ -46,9 +46,19 @@ def build_clip_tab():
         menu_labels=("Off", "Clipping Plane", "Thin Slice"),
         default_value=0,
         help="Cut into the model to see inside. Clipping Plane removes one "
-             "side of a plane; Thin Slice keeps only a slab centered on the "
-             "plane. Glyphs and fibers are added after the cut and are never "
-             "removed by it."))
+             "side of a plane. Thin Slice keeps only a slab centered on the "
+             "plane. Use Limit Glyphs and Fibers to hide vectors that start "
+             "outside the section."))
+    center = hou.ButtonParmTemplate(
+        "center_clip", "Center on Visible",
+        script_callback="hou.phm().center_clip(kwargs)",
+        script_callback_language=hou.scriptLanguage.Python,
+        help="Move Plane Origin to the bounding-box center of the current "
+             "uncut result. Uses Show Deformed and Visible Bodies on the "
+             "Display tab. Leaves the normal, slice thickness and section "
+             "mode unchanged. Locked or animated origins are preserved.")
+    center.setConditional(hou.parmCondType.DisableWhen, '{ PVD_file == "" }')
+    section.addParmTemplate(center)
     for template in (
             hou.FloatParmTemplate(
                 "clip_origin", "Plane Origin", 3, default_value=(0, 0, 0),
@@ -85,4 +95,14 @@ def build_clip_tab():
     slice_thickness.setConditional(
         hou.parmCondType.DisableWhen, "{ clip_mode != slice }")
     section.addParmTemplate(slice_thickness)
+    limit = hou.ToggleParmTemplate(
+        "limit_vectors", "Limit Glyphs and Fibers", default_value=False,
+        help="Show whole glyphs and fiber lines only at model vertices on "
+             "the retained side or inside the slice. A very thin slice "
+             "may contain no vertices. Turn off to show every sampled "
+             "vector on the selected bodies.")
+    limit.setConditional(hou.parmCondType.HideWhen,
+                         "{ add_glyphs == 0 show_fibers == 0 }")
+    limit.setConditional(hou.parmCondType.DisableWhen, "{ clip_mode == off }")
+    section.addParmTemplate(limit)
     return section

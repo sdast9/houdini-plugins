@@ -7,6 +7,8 @@ selection-region drawable uses (resourceutils.SelectionRegionDrawable), so the
 bar lands exactly where the pixel-positioned tick/title text is drawn.
 """
 
+from html import escape
+
 import hou
 import viewerstate.utils as su
 
@@ -16,6 +18,42 @@ import viewerstate.utils as su
 _TICK_LEN = 6
 _LABEL_GAP = 8
 _TITLE_GAP = 10
+
+
+def _overlay_rect(view_width, view_height, corner, margin, bar_width, bar_height):
+    """Fit the overlay inside the viewport without editing the user's dimensions.
+
+    Leave the top-left state prompt, top-right camera menu and bottom-left
+    axis tripod usable. Include the title above the bar in the top inset.
+    """
+    left_side = corner in (0, 2)
+    upper = corner in (0, 1)
+    top = 84 if left_side else 56
+    bottom = 96 if left_side else 40
+    # Even oversized settings should stay on the selected side, opposite
+    # the probe. Leave space between the bar and the center for tick text.
+    available = max(1, view_width // 2 - min(98, view_width // 4))
+    width = min(max(8, bar_width), max(1, available - 10))
+    height = min(max(40, bar_height), max(1, view_height - top - bottom))
+    x = min(max(10, margin), available - width)
+    if not left_side:
+        x = view_width - width - x
+    lo = min(bottom, max(0, view_height - height))
+    hi = max(lo, view_height - top - height)
+    mid = (lo + hi) // 2
+    y = (min(hi, max(mid, view_height - height - margin)) if upper else
+         min(mid, max(lo, margin)))
+    return x, y, width, height
+
+
+def _probe_anchor(view_width, legend_corner):
+    # Use the opposite side of the screen from the overlay. The bottoms of
+    # the two sides carry different Houdini decorations.
+    if legend_corner in (0, 2):
+        return max(0, view_width - 18), 40, hou.drawableTextOrigin.BottomRight
+    if view_width < 560:
+        return 14, 96, hou.drawableTextOrigin.BottomLeft
+    return 96, 18, hou.drawableTextOrigin.BottomLeft
 
 
 def _bar_geometry(node, left, bottom, width, height, segments=48):
@@ -160,18 +198,16 @@ class State:
         bar_height = max(40, int(self.node.evalParm("overlay_height")))
         corner = self.node.evalParm("overlay_corner")
 
-        left = margin if corner in (0, 2) else (
-            viewport_width - margin - bar_width)
-        bottom = margin if corner in (2, 3) else (
-            viewport_height - margin - bar_height)
-        return (viewport_width, viewport_height,
-                left, bottom, bar_width, bar_height)
+        rect = _overlay_rect(viewport_width, viewport_height, corner,
+                             margin, bar_width, bar_height)
+        return (viewport_width, viewport_height, *rect)
 
     def onDraw(self, kwargs):
         if self.node is None:
             return
 
         handle = kwargs["draw_handle"]
+        overlay = self.node.evalParm("legend_mode") in (2, 3)
         if self.node.evalParm("probe_enabled") and self.node.evalParm(
                 "probe_point") >= 0:
             # Re-read the probed point from the live geometry so the marker and
@@ -187,20 +223,24 @@ class State:
                     self._probe_marker_pos = pos_key
                 self.probe_marker.setTransform(self.node.worldTransform())
                 self.probe_marker.draw(handle)
+                x, y, origin = _probe_anchor(
+                    self.scene_viewer.curViewport().size()[2],
+                    self.node.evalParm("overlay_corner") if overlay else None)
                 self.probe_text.draw(handle, {
-                    "text": readout.replace("\n", "<br>"),
+                    "text": escape(readout, quote=False).replace("\n", "<br>"),
                     "multi_line": True,
-                    "translate": hou.Vector3(18, 18, 0),
-                    "origin": hou.drawableTextOrigin.BottomLeft,
+                    "translate": hou.Vector3(x, y, 0),
+                    "origin": origin,
                     "color1": hou.Color(1, 1, 0.75),
                 })
-        if self.node.evalParm("legend_mode") not in (2, 3):
+        if not overlay:
             return
 
         (viewport_width, viewport_height,
          left, bottom, width, height) = self._layout()
         labels_on_left = self.node.evalParm("overlay_corner") in (1, 3)
-        # screen_space covers the whole viewport; geometry is in pixels.
+        # Screen-space geometry still uses Houdini's depth buffer by
+        # default. A model passing behind the legend must not erase it.
         full_viewport = (0, 0, viewport_width, viewport_height, 0, 0)
         bar_key = _bar_cache_key(self.node, left, bottom, width, height)
         if bar_key != self._bar_cache_key:
@@ -209,6 +249,7 @@ class State:
             self._bar_cache_key = bar_key
         self.bar.draw(handle, {
             "screen_space": full_viewport,
+            "fade_factor": 1.0,
             "use_cd": True,
             "backface_culling": False,
         })
@@ -221,6 +262,7 @@ class State:
             self._tick_cache_key = tick_key
         self.ticks.draw(handle, {
             "screen_space": full_viewport,
+            "fade_factor": 1.0,
             "use_cd": True,
         })
 
@@ -241,7 +283,12 @@ class State:
             title_x = left
             title_origin = hou.drawableTextOrigin.BottomLeft
         n = len(values)
+        # Keep both limits and thin only the labels in a short viewport.
+        stride = max(1, (max(0, n - 1) * 16 + height - 1) // height)
         for index, value in enumerate(values):
+            if index not in (0, n - 1) and (
+                    index % stride or (n - 1 - index) * height < 16 * (n - 1)):
+                continue
             fraction = index / max(1, n - 1)
             y = bottom + height * (1.0 - fraction)
             self.text.draw(handle, {
@@ -252,7 +299,7 @@ class State:
             })
 
         self.text.draw(handle, {
-            "text": f"<b>{module.legend_title_text(self.node)}</b>",
+            "text": f"<b>{escape(module.legend_title_text(self.node), quote=False)}</b>",
             "translate": hou.Vector3(title_x, bottom + height + _TITLE_GAP, 0),
             "origin": title_origin,
             "color1": color,

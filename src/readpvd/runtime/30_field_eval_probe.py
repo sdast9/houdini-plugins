@@ -310,7 +310,7 @@ def cook_reference_comparison(node):
     step = entry_index(asset)
     block, _ = _selected_fields(asset)
     reduction = _menu_token(asset, "color_reduction")
-    current_mesh = load_block(path, step, block)
+    current_mesh = load_block(path, step, block, fallback=False)
     current = (_scan_reduced(asset, current_mesh, field, reduction)
                if current_mesh is not None else None)
     if current is None or geo.findPointAttrib(field) is None:

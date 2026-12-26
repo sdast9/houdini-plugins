@@ -9,21 +9,37 @@
 	""
     }
 
-    inputlabel	1	"Input #1"
+    inputlabel	1	"Tetrahedral Mesh"
 
     parm {
         name    "file_to_save"
         label   "File to Save"
         type    file
         default { "" }
+        help    "Destination for the Gmsh 2.2 file. Only Save to MSH writes the file."
+        parmtag { "filechooser_pattern" "*.msh" }
         parmtag { "filechooser_mode" "write" }
         parmtag { "script_callback_language" "python" }
     }
     parm {
+        name    "tag_attribute"
+        label   "Region Attribute"
+        type    string
+        default { "auto" }
+        menureplace {
+            "auto" "Automatic"
+            "msh_physical_tag" "Original MSH tags and volume names"
+            "class" "class"
+            "Entity" "Entity"
+            "entity" "entity"
+            "subdomain" "subdomain"
+        }
+        help    "Choose or type a scalar integer primitive attribute. Auto tries class, Entity, entity and subdomain in order, then uses tag 0. Choose msh_physical_tag to retain the original MSH volume tags and names."
+    }
+    parm {
         name    "flip"
-        label   "Flip elements?"
+        label   "Fix Tet Orientation"
         type    toggle
-        joinnext
         default { "1" }
         help    "Fix negative tetrahedron orientation for Gmsh and PolyFEM. Turn off to keep the input vertex order."
         parmtag { "script_callback_language" "python" }
@@ -32,14 +48,26 @@
         name    "labelparm"
         label   "Message"
         type    label
+        invisible
         default { "Automatically orient tetrahedra for Gmsh and PolyFEM" }
         parmtag { "sidefx::look" "block" }
+    }
+    parm {
+        name    "check_mesh"
+        label   "Check Mesh"
+        type    button
+        joinnext
+        default { "0" }
+        help    "Validate the mesh and preview region tags, orientation changes and skipped faces without writing a file."
+        parmtag { "script_callback" "hou.pwd().hdaModule().check_mesh(hou.pwd())" }
+        parmtag { "script_callback_language" "python" }
     }
     parm {
         name    "export"
         label   "Save to MSH"
         type    button
         default { "0" }
+        help    "Write the validated linear tetrahedra to File to Save. Existing files are replaced after validation."
         parmtag { "script_callback" "hou.pwd().hdaModule().save_geo(hou.pwd())" }
         parmtag { "script_callback_language" "python" }
     }

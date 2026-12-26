@@ -645,7 +645,10 @@ def _import_scene(kwargs, parent, data, geometry, scene, params_path,
             "equivalent HDA controls): " + ", ".join(unrepresented))
 
     for path in _unrepresented_import_paths(data):
-        warnings.append(f"{path} has no equivalent HDA control and remains in the source JSON.")
+        note = f"{path} has no equivalent HDA control and remains in the source JSON."
+        if path == "solver.contact.adaptive_barrier_stiffness_multiplier":
+            note += " Adaptive contact uses the current default without this multiplier."
+        warnings.append(note)
 
     for geo in valid_geometries:
         if not parent.evalParm(f"is_obstacle{geo}"):
@@ -662,9 +665,8 @@ def _import_scene(kwargs, parent, data, geometry, scene, params_path,
         f"{'y' if len(materials) == 1 else 'ies'} from {params_path}."
     ]
     if warnings:
-        summary.append(
-            f"{len(warnings)} item{'s' if len(warnings) != 1 else ''} need "
-            "attention:")
+        summary.append("1 item needs attention" if len(warnings) == 1
+                       else f"{len(warnings)} items need attention")
         summary.extend(f"- {item}" for item in warnings)
     else:
         summary.append("All represented scene and PolyFEM parameters restored.")

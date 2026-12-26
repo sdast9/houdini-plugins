@@ -8,6 +8,94 @@
 _COOKED_FRAMES = {}
 
 
+def sequence_report(node):
+    """Read only the selected block, one step at a time, outside the mesh LRU."""
+    path = node.evalParm("PVD_file")
+    block = _source_block_token(node)
+    if not path or not block:
+        raise VtuParseError("Choose a PVD File and Source Block first.")
+    entries = read_pvd(path)
+    if not entries:
+        raise VtuParseError("The PVD collection has no steps yet.")
+    report = dict(block=block, total=len(entries), readable=0, missing=0, invalid=0,
+                  first=None, last=None, changes=0, first_change=None, examples=[])
+    previous = None
+    with _progress(f"Checking {block} files") as progress:
+        for step, (time_value, _) in enumerate(entries):
+            progress.updateLongProgress(step / len(entries), f"Step {step} of {len(entries)-1}")
+            target = None
+            try:
+                target = _frame_block_paths(path, step).get(block)
+                if not target:
+                    raise FileNotFoundError(f"{block} is not listed in this step")
+                if not os.path.isfile(target):
+                    raise FileNotFoundError(f"Missing file {target}")
+                # Decode afresh without evicting interactive data or retaining
+                # two large time steps while the next file is read.
+                mesh = read_hdf(target) if _is_hdf(target) else read_vtu(target)
+                _check_display_points(mesh)
+                key = mesh["topo_key"]
+                del mesh
+            except (OSError, ET.ParseError, VtuParseError, ValueError) as error:
+                report["missing" if isinstance(error, FileNotFoundError) else "invalid"] += 1
+                if len(report["examples"]) < 6:
+                    detail = str(error)
+                    if target and target not in detail:
+                        detail = f"{target} — {detail}"
+                    report["examples"].append(f"Step {step} (t={time_value:g}) — {detail}")
+                continue
+            if previous is not None and previous != key:
+                report["changes"] += 1
+                if report["first_change"] is None:
+                    report["first_change"] = step
+            previous = key
+            report["readable"] += 1
+            if report["first"] is None:
+                report["first"] = step
+            report["last"] = step
+    return report
+
+
+def check_sequence(kwargs):
+    node = kwargs["node"]
+    try:
+        report = sequence_report(node)
+    except hou.OperationInterrupted:
+        return None
+    except (OSError, ET.ParseError, VtuParseError, ValueError) as error:
+        _message(f"Could not check the sequence. {error}")
+        return None
+    lines = [f"{report['block']}   {report['readable']:,} of {report['total']:,} steps readable",
+             f"{report['missing']:,} missing  •  {report['invalid']:,} unreadable"]
+    if report["first"] is not None:
+        lines.append(f"First readable step {report['first']}  •  Last {report['last']}")
+    if report["changes"]:
+        unit = "time" if report["changes"] == 1 else "times"
+        lines.append(f"Mesh topology changed {report['changes']:,} {unit}, "
+                     f"first at step {report['first_change']}.")
+        if not node.evalParm("remesh_mode"):
+            lines.append("Enable Remeshing Mode to follow the changing mesh.")
+    details = [node.evalParm("PVD_file")]
+    if report["examples"]:
+        details.extend(["", *report["examples"]])
+        more = report["missing"] + report["invalid"] - len(report["examples"])
+        if more:
+            details.append(f"… and {more:,} more affected steps.")
+        lines.append("See Details for affected steps and files.")
+        lines.append("If the run is still writing, refresh and check again.")
+    summary = "\n".join(lines)
+    text = summary + "\n\n" + "\n".join(details)
+    if hou.isUIAvailable():
+        choice = hou.ui.displayMessage(summary, title="Check Sequence", details="\n".join(details),
+                                       buttons=("Close", "Copy Report"),
+                                       default_choice=0, close_choice=0)
+        if choice == 1:
+            hou.ui.copyTextToClipboard(text)
+    else:
+        _message(text)
+    return report
+
+
 def _frame_signature(pvd_path, step):
     """(step shown, identity of every file it is read from) of one step.
 
@@ -40,11 +128,21 @@ def stale_cooked_frames(node):
     (the run reached it, or the scene record changed)."""
     path = node.evalParm("PVD_file")
     cooked = _COOKED_FRAMES.get(node.sessionId(), {})
+    if not cooked:
+        return []
+    # Build the timeline once per refresh. Rebuilding a list of all
+    # timestamps inside entry_index for every visited frame is quadratic.
+    try:
+        mapping = time_mapping(node)
+        times = _pvd_times(node) if mapping is not None else ()
+    except Exception:
+        return sorted(cooked)
     stale = []
     for frame, signature in sorted(cooked.items()):
         try:
-            step = entry_index(node, frame)
-        except Exception:
+            step = (int(frame) if mapping is None else
+                    _step_for_frame(times, mapping, frame))
+        except (ValueError, OverflowError, hou.Error):
             step = None
         if step is None or _frame_signature(path, step) != signature:
             stale.append(frame)
@@ -61,7 +159,7 @@ def _bump_data_epoch(node):
 def refresh(kwargs=None, force_clear_cache=False):
     """Pick up new timesteps of the SAME simulation.
 
-    Parsed files are keyed on (path, mtime, size). Aggregate caches are
+    Parsed files are keyed on path, file identity, size and timestamps. Aggregate caches are
     invalidated because referenced meshes can change without the PVD changing.
     The current frame stays in place. The cooked-frame cache is kept as long as every frame
     it may hold still shows the same step from the same files; a frame made
@@ -84,6 +182,12 @@ def refresh(kwargs=None, force_clear_cache=False):
         return
     _save_step_count(node, pvd_path, len(entries))
     stale = stale_cooked_frames(node)
+    # Failed cooks never enter _COOKED_FRAMES. A file can appear between
+    # refreshes without the PVD changing, leaving the same stage in error.
+    if not stale and any(stage is not None and stage.errors() for stage in
+                         (node.node("topo_build"), node.node("frame_data"))):
+        force_clear_cache = True
+        _bump_data_epoch(node)
     if stale:
         force_clear_cache = True
         _bump_data_epoch(node)
@@ -130,8 +234,9 @@ def _invalidate_pvd_aggregates(pvd_path):
     for key in list(_FORCE_NODES_CACHE):
         if _cache_path(key) == record:
             del _FORCE_NODES_CACHE[key]
-    if _cache_path(_SCAN_CACHE.get("key")) == path:
-        _SCAN_CACHE.clear()
+    for cache in (_SCAN_CACHE, _EXTREMA_CACHE):
+        if _cache_path(cache.get("key")) == path:
+            cache.clear()
 
 
 def _invalidate_pvd_caches(pvd_path):
@@ -187,6 +292,6 @@ def start(kwargs=None):
     if node.parm("gnomon_show") is not None and node.evalParm("gnomon_show"):
         autoplace_gnomon({"node": node}, only_if_default=True)
     update_color_status({"node": node})
-    _frame_result(node)
+    _frame_after_load(node)
 
 

@@ -60,6 +60,7 @@ def build(out_dir):
                 section_name,
                 base64.b64encode(wheel_file.read()).decode("ascii"))
     definition.addSection("OnCreated", scripts.ON_CREATED_CODE)
+    definition.addSection("OnDeleted", scripts.ON_DELETED_CODE)
     definition.setExtraFileOption("OnLoaded/IsPython", True)
     definition.setExtraFileOption("OnLoaded/IsScript", True)
     definition.addSection("OnLoaded", scripts.ON_LOADED_CODE)
@@ -76,7 +77,7 @@ def build(out_dir):
         "ViewerStateUninstall",
         "__import__('viewerstate.utils', fromlist=[None])"
         ".unregister_pystate_embedded(kwargs['type'])")
-    for section in ("PythonModule", "OnCreated", "ViewerStateModule",
+    for section in ("PythonModule", "OnCreated", "OnDeleted", "ViewerStateModule",
                     "ViewerStateInstall", "ViewerStateUninstall"):
         definition.setExtraFileOption(f"{section}/IsPython", True)
         definition.setExtraFileOption(f"{section}/IsScript", True)

@@ -299,8 +299,6 @@ def cook_gnomon(node):
 def _block_for(asset, blocks):
     """Pick the vtu block matching the Source parm (Volume/Surface/Points)."""
     wanted = _source_block_token(asset)
-    if wanted in blocks:
-        return blocks[wanted]
-    return next(iter(blocks.values()))
+    return blocks.get(wanted)
 
 

@@ -56,6 +56,11 @@ def main():
     assert abs(node.evalParm("dhat") - 5e-4) < 1e-12
     # legacy adaptive + fork multiplier -> adaptive mode, multiplier dropped
     assert node.evalParm("barrier_mode") == 1
+    notes = node.evalParm("import_report")
+    assert notes.count("solver.contact.adaptive_barrier_stiffness_multiplier") == 1, notes
+    assert "current default without this multiplier" in notes, notes
+    with open(os.path.join(input_dir, "params.json")) as handle:
+        assert json.load(handle) == legacy
     assert node.evalParm("al_hessian_scaled") == 0
     assert abs(node.evalParm("al_initial_weight") - 1e8) < 1
 

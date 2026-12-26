@@ -307,9 +307,6 @@ _DEGREE3_TET_RULE = (
     ((0.25, 0.25, 0.25), -0.8),
     ((0.5, 1 / 6, 1 / 6), 0.45), ((1 / 6, 0.5, 1 / 6), 0.45),
     ((1 / 6, 1 / 6, 0.5), 0.45), ((1 / 6, 1 / 6, 1 / 6), 0.45))
-_HEX_REFERENCE = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0],
-                           [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]],
-                          dtype=np.float64)
 
 
 def _tet_volumes(a, b, c, d):
@@ -338,12 +335,6 @@ def _hex_jacobian_determinants(nodes, u, v, w):
                                    _hex_gradients(u, v, w)))
 
 
-def _hex_gradients(u, v, w):
-    sign = 2 * _HEX_REFERENCE - 1
-    a, b, c = (0.5 + sign * (np.array([u, v, w]) - 0.5)).T
-    return sign * np.column_stack((b * c, a * c, a * b))
-
-
 def hex_volumes(nodes):
     """Exact signed volume of trilinear hexes in VTK / Gmsh order."""
     g = 0.5 / math.sqrt(3.0)
@@ -358,52 +349,6 @@ def _inverted_hex_corners(nodes, orientation):
     for u, v, w in _HEX_REFERENCE:
         invalid |= ~(_hex_jacobian_determinants(nodes, u, v, w) * orientation > 0)
     return invalid
-
-
-_HEX_BERNSTEIN = np.array([[1, 0, 0], [-0.5, 2, -0.5], [0, 0, 1]])
-_HEX_BERNSTEIN_TO_SAMPLES = np.array([[1, 0, 0], [0.25, 0.5, 0.25], [0, 0, 1]])
-_HEX_BERNSTEIN_HALVES = (
-    np.array([[1, 0, 0], [0.5, 0.5, 0], [0.25, 0.5, 0.25]]),
-    np.array([[0.25, 0.5, 0.25], [0, 0.5, 0.5], [0, 0, 1]]))
-_HEX_SAMPLE_GRADIENTS = np.array([
-    _hex_gradients(u, v, w)
-    for u, v, w in itertools.product((0.0, 0.5, 1.0), repeat=3)])
-
-
-def _hex_tensor_transform(grid, a, b, c):
-    return np.einsum("ai,bj,ck,nijk->nabc", a, b, c, grid, optimize=True)
-
-
-def _hex_inversion_certificate(nodes, orientation):
-    """Masks for proven inversion/degeneracy and unresolved Q1 hexes."""
-    inverted = np.zeros(len(nodes), dtype=bool)
-    unresolved = np.zeros_like(inverted)
-    axes = (1, 2, 3)
-    for start in range(0, len(nodes), 4096):
-        span = slice(start, start + 4096)
-        local = nodes[span] - nodes[span, :1]
-        jacobian = np.einsum("nki,skj->nsij", local, _HEX_SAMPLE_GRADIENTS)
-        samples = (np.linalg.det(jacobian) * orientation[span, None]).reshape(-1, 3, 3, 3)
-        bad = np.any(samples <= 0, axis=axes)
-        coeff = _hex_tensor_transform(samples, *([_HEX_BERNSTEIN] * 3))
-        tol = 64 * np.finfo(np.float64).eps * np.max(np.abs(coeff), axis=axes)
-        positive = np.all(coeff > tol[:, None, None, None], axis=axes)
-        candidates = np.flatnonzero(~(positive | bad))
-        if len(candidates):
-            undecided = np.zeros(len(candidates), dtype=bool)
-            bounds = tol[candidates, None, None, None]
-            parent_coeff = coeff[candidates]
-            for halves in itertools.product(_HEX_BERNSTEIN_HALVES, repeat=3):
-                child = _hex_tensor_transform(parent_coeff, *halves)
-                uncertain = ~np.all(child > bounds, axis=axes)
-                if uncertain.any():
-                    inner = _hex_tensor_transform(
-                        child[uncertain], *([_HEX_BERNSTEIN_TO_SAMPLES] * 3))
-                    bad[candidates[uncertain]] |= np.any(inner <= 0, axis=axes)
-                undecided |= uncertain
-            unresolved[start + candidates] = undecided & ~bad[candidates]
-        inverted[span] = bad
-    return inverted, unresolved
 
 
 # VTK_QUADRATIC_HEXAHEDRON puts its 12 edge midpoints after the corners.

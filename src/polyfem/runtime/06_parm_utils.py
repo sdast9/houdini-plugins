@@ -116,9 +116,24 @@ def _parse_extra_params_json(parent):
     text = parm.eval().strip()
     if not text:
         return None
+    def finite_number(token):
+        value = float(token)
+        if not math.isfinite(value):
+            raise ValueError(f"{token} is not a finite number")
+        return value
+
+    def unique_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"duplicate key {key!r}")
+            result[key] = value
+        return result
+
     try:
-        parsed = json.loads(text)
-    except ValueError as exc:
+        parsed = json.loads(text, parse_float=finite_number, parse_constant=finite_number,
+                            object_pairs_hook=unique_keys)
+    except (ValueError, RecursionError) as exc:
         raise hou.NodeError(
             f"Global > Extra params.json is not valid JSON: {exc}")
     if not isinstance(parsed, dict):

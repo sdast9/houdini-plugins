@@ -9,6 +9,9 @@ from . import scripts
 def build_network(asset):
     def wrangle(name, klass, vex_file, inp):
         snippet = hda_build.read_source("readpvd", "vex", vex_file)
+        if vex_file in ("glyph.vex", "fiber.vex"):
+            anchors = hda_build.read_source("readpvd", "vex", "section_anchors.vex")
+            snippet = anchors + "\n" + snippet
         node = asset.createNode("attribwrangle", name)
         node.setParms({"class": klass, "snippet": snippet})
         if inp is not None:
@@ -191,13 +194,40 @@ def build_network(asset):
     # ones, so the cached frame serves both views: the outer surface alone,
     # or -- while a clip or slice is active -- every face, so the cut shows
     # values inside the body. Points are kept (probe, range, glyphs).
-    interior = wrangle("drop_interior_faces", 1, "drop_interior.vex",
-                       out_result)
+    # An ordinary surface scrub changes attributes, not connectivity.
+    # Removing millions of interior faces after every ramp edit dominated
+    # large results. Keep the exterior once per topology, retaining *all*
+    # points, and copy this frame's attributes by offset. Primitive order is
+    # the same as the source with readpvd_interior excluded.
+    exterior = wrangle("surface_template", 1, "drop_interior.vex", surf_switch)
+
+    def surface_attributes(name, target, owner, group_type, group=""):
+        copy = asset.createNode("attribcopy", name)
+        copy.setNextInput(target)
+        copy.setNextInput(out_result)
+        copy.setParms({"class": owner, "attribname": "*", "copyp": 1,
+                       "srcgrouptype": group_type, "destgrouptype": group_type,
+                       "srcgroup": group})
+        return copy
+
+    points = surface_attributes("surface_points", exterior, "points", "points")
+    cells = surface_attributes("surface_cells", points, "prims", "prims",
+                               "* ^readpvd_interior")
+    details = surface_attributes("surface_details", cells, "detail", "points")
+
+    # Body filtering can renumber points and primitives. Remeshing can
+    # change their identity at each step, including when cache1 hits.
+    interior = wrangle("drop_interior_faces", 1, "drop_interior.vex", out_result)
+    surface = asset.createNode("switch", "surface_topology_switch")
+    surface.parm("input").setExpression(
+        'ch("../remesh_mode") || strlen(chs("../visible_bodies")) > 0')
+    surface.setNextInput(details)
+    surface.setNextInput(interior)
     surface_view = asset.createNode("switch", "surface_view_switch")
     surface_view.parm("input").setExpression(
         'ch("../surface_only") && ch("../clip_mode") == 0')
     surface_view.setNextInput(out_result)   # 0: every face
-    surface_view.setNextInput(interior)     # 1: outer surface only
+    surface_view.setNextInput(surface)      # 1: outer surface only
 
     clip_input = asset.createNode("merge", "clip_input")
     clip_input.setNextInput(surface_view)

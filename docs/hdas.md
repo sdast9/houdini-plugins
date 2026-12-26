@@ -27,7 +27,7 @@ OpenCL, and DialogScript sources; rebuild any time with
 
 **Standalone writeMSH.** Connect a tetrahedral SOP, choose **File to Save**,
 and click **Save to MSH**. The SOP passes through its input and writes a
-Gmsh 2.2 ASCII file on demand. **Flip elements?** defaults on and fixes
+Gmsh 2.2 ASCII file on demand. **Fix Tet Orientation** defaults on and fixes
 negative orientation. Turn it off to keep the input vertex order.
 
 The writer takes volume tags from a scalar primitive integer `class` first,
@@ -39,11 +39,52 @@ Run `hython src/write_msh/build.py` from this directory to rebuild just the
 project writer. The batch build also refreshes this project copy. Its user
 `otls/` install step covers the three simulation pipeline assets.
 
+## Inspect a mesh or run
+
+The checks below run on demand. Each report has a **Copy Report** button.
+Reports can include absolute file paths, so review them before sharing.
+
+| Node | Action | What to look for |
+| --- | --- | --- |
+| MSH Reader | **Mesh Report** next to Reload | Mesh dimensions in file units, physical groups, warnings and groups to inspect. |
+| writeMSH | **Check Mesh** before Save to MSH | Region IDs, tag shifts, orientation changes, skipped skin polygons and volume names. No destination is required. |
+| PolyFEM | **Solver Info** below PolyFEM Binary | Compiled revision and an exact SHA-256 comparison with the executable recorded in the working directory's run manifest, when available. |
+| Read PVD | **Check Sequence** under Source Block | Readable, missing and invalid steps, the first topology change and up to six examples of affected steps in Details. |
+
+Use **Solver Info** only with a trusted executable. It runs `--build_info`
+with a five-second timeout. **Check Setup** does not start a solver. It
+checks for folder and file conflicts and distinguishes warnings from errors.
+A matching hash identifies the binary. It does not establish that a model
+is correct. Check your benchmarks when changing builds.
+When reopening a finished run, **Run Status** uses the elapsed wall time
+in the matching manifest. It omits the duration when unavailable, so time
+since completion is never added to the solve.
+
+For a mesh imported with MSH Reader, set **Region Attribute** to
+`msh_physical_tag` to keep the original volume tags, including zero, and
+the accompanying names from `msh_physical_names`. The default `auto`
+keeps the attribute priority above. A typed custom attribute must be a
+scalar integer primitive attribute. The writer saves linear tetrahedra.
+Original point numbering, boundary patches and higher-order nodes are
+outside that round-trip guarantee. A failed preview or save leaves
+an existing destination file intact.
+
+**Updating a saved scene.** Keep the same asset paths when possible.
+Restart Houdini or refresh asset libraries. A scene can load a definition
+from the previous path. If controls are missing, check the current definition
+in Asset Manager and select the rebuilt library after opening the scene.
+Install the project `sop_writeMSH.2.hdanc` separately to use its new controls.
+The four operator type names and previous parameter names are unchanged.
+
 Tests (headless, also exercise the real PolyFEM binary):
 
 ```bash
 hython tests/test_polyfem_hda.py         # end-to-end: scene -> json -> sim -> pvd
 hython tests/test_write_msh_hda.py       # packaged writeMSH on Tet Conform / Tet Embed
+hython tests/test_mesh_inspection.py     # sparse quality groups and tagged round trips
+hython tests/test_setup_inspection.py    # binary identity, invalid work paths and JSON
+hython tests/test_readpvd_sequence.py    # block gaps, replacement, recovery and cleanup
+hython tests/test_readpvd_playback.py    # preload, time mapping, cuts, data parity and cache limits
 hython tests/test_sideset_conditions.py  # every sideset condition reaches PolyFEM
 hython tests/test_check_setup.py         # Check Setup, confirmed against the solver
 hython tests/test_improved_max.py        # Remove Duplicate Contacts: export, refusal, run
@@ -68,6 +109,19 @@ hython tests/test_ux_improvements.py     # 2026-11-19 UX improvements (3-axis BC
 ```
 
 ## MSH_Reader 3.0
+
+Inspect the following primitive groups in a Blast or Group SOP. A group
+appears only when there are affected cells. No element is silently repaired.
+
+* `msh_invalid_cells` identifies nonpositive tetrahedra and hexahedra
+  with a detected nonpositive Jacobian in the file's corner geometry.
+* `msh_uncertain_hexes` marks cells that the bounded trilinear test
+  could not certify. An unresolved cell needs inspection.
+* `msh_precision_loss` flags geometry damaged by rounding positions to
+  Houdini's float32 storage. Recenter or rescale the source when necessary.
+
+These checks use the corner geometry. They cannot certify curved
+higher-order interiors, material validity, or suitability for a solve.
 
 * **No gmsh dependency** (the pip auto-install flow is gone): native numpy
   parser for MSH v2.2 and v4.1, ASCII and binary, validated against the gmsh
@@ -218,6 +272,41 @@ Targets the current build's strict-validated schema — the old fork keys
 
 ## readPVD 1.0
 
+### Working with large results
+
+1. Select the PVD and the **Source Block**. Leave **Display Boundary Surface
+   Only** on for routine playback. On a fixed mesh the reader reuses the
+   exterior connectivity. It keeps the point fields for probes and analysis.
+2. Set the playback range to the interval you want to study. On **Main**,
+   leave **Cache Frames** on and use **Preload Playback** once the simulation
+   has finished and **Follow Running Simulation** is off. It loads the steps
+   that whole frames can actually show, once each, without moving the playhead.
+   **Cache Status** shows the number held and the estimated capacity. Shorten
+   the range if the steps will not fit together. Preloading stops at a gap,
+   low available memory or the estimated limit.
+3. Use **Auto Range: All Frames** for a consistent scale over the run.
+   It checks the entire collection, even with a short playback range.
+   Press Esc during a scan to keep the previous limits. You can also
+   interrupt preloading and keep the steps already prepared.
+4. For a section through one part of an assembly, select its ID under
+   **Display → Visible Bodies**, then press **Clip / Slice → Center on Visible**.
+   The plane moves to the center of the uncut result's bounding box in the
+   current rest or deformed view. It preserves the normal, slice thickness
+   and section mode. A locked, animated or linked origin stays unchanged.
+
+### Checking a sequence
+
+**Check Sequence** decodes the selected block one step at a time without
+evicting the interactive mesh cache, changing the playbar or editing the
+selection. Press Esc to cancel. A missing Surface step, for example, stays
+unavailable even when that step has Volume data. The reader preserves the
+selection through temporary gaps, and range scans skip missing values.
+Use **Refresh / Set Playbar** when late files arrive or after a rerun.
+If the mesh changes, enable **Remeshing Mode**. With fixed topology, choose
+a **Topology Frame** that contains the selected block.
+
+### Input, analysis and display
+
 * **VTK XML and VTK-HDF input**: the native numpy XML parser handles ascii,
   inline base64 and appended arrays, with or without zlib compression. It also
   reads PolyFEM's compressed `.hdf` frames, including nested material-field
@@ -350,19 +439,25 @@ Targets the current build's strict-validated schema — the old fork keys
 * Reference-frame comparison supports current-minus-reference, absolute
   difference, and percentage change. *Reference Frame* and *Topology Frame*
   are Houdini frames: the step they show goes through *Time Mapping*, like the
-  playbar. Interactive clipping planes and thin
-  slices expose internal colored sections; glyphs are merged after the clip so
-  they are never cut.
-* *Auto Range: All Frames* scans the selected displayed value over the PVD
-  sequence (vectorized numpy reduction per frame — no per-frame network cook
-  or frame changes) and memoizes the per-frame result keyed on the scan
-  settings and PVD file, so a repeat is instant. (The renderable timeline plot
-  was removed on 2026-09-23: world-space placement and a blocking full-sequence
-  scan made it impractical on large runs.)
+  playbar. Interactive clipping planes and thin slices expose internal
+  colored sections. **Limit Glyphs and Fibers** appears when either is on.
+  Enable it to keep only vectors anchored on the retained side or inside
+  the slab. Lines remain full length. Widen a very thin slice or reduce
+  the stride if there are no sampled vertices in the section. The default
+  retains all sampled glyphs and fibers on the visible bodies.
+* *Auto Range: All Frames* computes limits directly from the displayed
+  scalar without stepping the playbar. A complete min/max scan retains just
+  the limits and file identities for a repeat. Changing a field, body,
+  comparison, scale or input can require another scan. Percentiles use a
+  bounded sample when exact storage would be too large. The color status
+  reports sampling and skipped steps.
 * Matching legends can be shown as renderable scene geometry, a screen-fixed
   viewport overlay, or both. The Scene Geometry legend is real geometry and is
   always visible (and renders); the Viewport Overlay is screen-fixed but is
   drawn by the node's viewer state, so it shows only while that state is active.
+  The overlay leaves room for the viewport menus and axis marker. The
+  probe readout moves to the opposite side. Short viewports adapt the bar
+  height and label density without changing the requested settings.
   Selecting an overlay mode (or enabling the probe) activates the state
   automatically — no need to press Enter in the viewport — and a *Show Overlay
   In Viewport* button re-activates it; it persists through navigation until you
@@ -375,19 +470,16 @@ Targets the current build's strict-validated schema — the old fork keys
   carried onto the sub-tets (the 0.26 hand-built subdivisions, regenerated
   verbatim and vectorized). Orders above P4 fall back to the corner tet; for
   those, PolyFEM's `vismesh_rel_area` sampled output covers visualization.
-* Playbar mapping from `.pvd` timesteps, plus a frame cache that holds only
-  what comes from disk: topology, positions, and imported PVD/fiber
-  attributes (about 1 GB per frame at 2.4M points). Derived mechanics,
-  deformation display, reference comparison, color, smoothing, visibility,
-  glyph, fiber, and clipping are recalculated downstream of it, so changing
-  any of them never re-reads a file (a cached frame costs about 0.6 s at 2.4M
-  points, a file read about 3 s warm and 8 s cold). *Cache Memory Limit*
-  bounds it (a new node starts at the system memory available when it is
-  created; 0 = half of physical memory): each frame's size is measured when
-  cached and the oldest frames are dropped first. *Cache Frames* is on by
-  default. *Cache Status* shows the frames held, their memory and how many fit
-  (Clear Cache resets it; the frame on screen is re-cached from memory right
-  away), and *Memory* shows Houdini's and the system's used/available memory.
+* *Cache Frames* is on by default. Each cached step holds topology, positions
+  and imported fields. Color, deformation, smoothing, glyphs and clipping
+  update downstream. Reference steps, overlays and evicted steps can require
+  more reads. *Cache Memory Limit* estimates how many steps fit from the
+  largest frame measured since *Clear Cache*. A new node starts at the
+  available system memory when created. Zero uses half the physical memory.
+  Houdini keeps at least one frame, even if it exceeds the estimate.
+  Parsed files, display geometry and other nodes also consume memory. Leave
+  room for them when setting a budget. *Clear Cache* releases cooked frames
+  and resets the estimate. The current frame can be cached again immediately.
   *Refresh / Set Playbar* keeps the cache while every cached frame still shows
   the same step from the same files; when a run was written again into the
   same folder, or a frame cached past the end of a running simulation now
@@ -401,7 +493,68 @@ Targets the current build's strict-validated schema — the old fork keys
   612k-tet mesh. While a clip or slice is active every element face is drawn,
   so the cut shows values inside the body.
 
-## Performance summary
+## Large result playback · December 2026
+
+We measured the previous release (`27404dd37e98`) and this update in
+separate Houdini Apprentice 22.0.508 sessions on an Apple M5 Max with
+128 GiB and four Houdini threads. These are local measurements. Both
+11-step datasets used a fixed topology and a boundary surface display.
+
+| Desktop action | Completed VTU, 2.35M points | Generated VTK-HDF, 1.05M tets |
+| --- | ---: | ---: |
+| Select a file to first display | 9.79 s → 2.58 s | 10.26 s → 3.33 s |
+| First visit to a new step | 693 ms → 374 ms | 1.07 s → 366 ms |
+| Revisit a cached step | 384 ms → 124 ms | 411 ms → 52 ms |
+| Edit the upper color limit | 342 ms → 73 ms | 407 ms → 49 ms |
+| Play, new transitions per second | 1.76 → 2.77 | 1.11 → 3.14 |
+| Play, cached transitions per second | 3.39 → 10.00 | 2.83 → 35.55 |
+
+Each cell shows previous → updated. Action times are medians across two
+sessions per build with 2 initial loads, 20 new steps, 32 revisits and
+10 range edits. They include a geometry request, a redraw request and
+two UI event-loop yields. Each session could cache all steps. The OS
+file cache was uncontrolled. Timed actions were checked against the
+previous geometry, displayed values and range settings.
+
+Play used a separate session per build, a 6 GiB frame budget, real time
+off and frame skipping off. It measured ten ordered timeline transitions
+after the first step, then the median of three cached replays. These
+rates measure Houdini frame events after cooking. They do not measure
+GPU presentation. Larger fields, remeshing, filters and clipped geometry
+can have different costs.
+
+**Preload Playback** moves the wait to the beginning. On the completed
+VTU it took 2.65 s to prepare the interval with the current frame
+already displayed. The next pass took 994 ms and needed
+no fresh frame reads. Playing the interval directly took
+3.61 s on the first pass. Preloading helps when you
+want to inspect motion without stopping for a new frame to load.
+
+For a longer run, narrow the playback interval to the estimated capacity
+shown by **Cache Status** before using **Preload Playback**. With 121
+distinct generated million-tet steps and a 2 GiB frame budget, five
+frames fit. A cached jump took 13 ms
+versus 341 ms after eviction
+in headless output cooks. The process also holds parsed data and other
+Houdini allocations outside that budget.
+
+With the same 2 GiB cache, a separate desktop playback test visited
+all 120 transitions in order. The time from Play to the last frame
+event fell from 213.28 s to 37.74 s.
+The updated reader's 95th percentile interval was
+333 ms in that pass.
+
+**Check Sequence** reads every selected step and took
+21.19 s in this long test.
+The first **Auto Range** scan over all steps took
+21.78 s. An unchanged
+repeat took 9 ms.
+You can cancel these full scans and keep using the current step.
+
+## Earlier performance measurements
+
+These historical examples use different meshes and settings. Measure actual
+playback on your machine with the intended fields, cache and viewport.
 
 | operation | old | new |
 | --- | --- | --- |
@@ -413,19 +566,27 @@ Targets the current build's strict-validated schema — the old fork keys
 | show cylindrical fibers / edit with them shown, 384k tets | 12 s | **0.25 s** |
 | export with per-element fibers, 384k tets | 11.1 s | **0.6 s** |
 
-## GUI checklist (needs human eyes)
+## Desktop checks for a new installation
 
-1. Drop a `PolyFEM (Dev) 2.0` node; set binary + working dir; import a .msh —
-   Entity-colored boundary surface appears; transform handle state works.
-2. Add a sideset; pick faces with the group selector; also try a native
-   `axis:+z:...` pattern. Add a Dirichlet BC. Press Check Setup, then run
-   both launch buttons; watch Run Status, try Stop, Open Log and Open
-   Results; toggle Show Expert Controls and open the help card (?).
-3. Drop a `Read PVD 1.0` node on the output; scrub the playbar; toggle
-   deformation, the four glyph tensor choices, Contact block, scene legend,
-   viewport overlay legend, and scene gnomon; try both Auto Range buttons;
-   toggle field smoothing; click-probe a point and scrub; clip with glyphs on;
-   on a multi-body result, toggle Visible Bodies to isolate/hide bodies.
+1. Open a known solid in MSH Reader. Check **Mesh Report** against the
+   expected groups and dimensions. For a tetrahedral mesh, connect
+   writeMSH and compare **Check Mesh** with the original tags. Save to
+   a new file and reimport it.
+2. Create a PolyFEM node with a fresh working directory. Check the
+   executable with **Solver Info**, import the solid and confirm the
+   entity colors and transform handle. Pick a sideset and try an axis
+   pattern such as `axis:+z:...`. Add a Dirichlet boundary condition.
+   Try **Check Setup**, **Show Expert Controls** and the help card.
+3. Test each launch method on an isolated example. Watch Run Status.
+   Try Stop on a disposable job. Inspect the log and open a completed
+   result. Reopen the scene and check that the recorded duration holds.
+4. In Read PVD, check the sequence, scrub, preload a short interval
+   and replay it. Try deformation, smoothing, both range buttons, the
+   available glyph tensors, Contact, Visible Bodies and a centered cut.
+   Compare the section with **Limit Glyphs and Fibers** on and off.
+5. Show the scene legend, gnomon and overlay. Pick a point and scrub
+   while watching the marker and readout. Check each overlay corner
+   with the viewport menus and axes visible.
 
 ### PolyFEM Fork Controls (2026-11-20)
 

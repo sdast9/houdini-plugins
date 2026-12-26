@@ -52,10 +52,12 @@ def _runs():
 
 
 def _read_json(path):
+    """Run, manifest and scene records must all be JSON objects."""
     try:
         with open(path) as handle:
-            return json.load(handle)
-    except (OSError, ValueError):
+            record = json.load(handle)
+        return record if isinstance(record, dict) else None
+    except (OSError, ValueError, RecursionError):
         return None
 
 
@@ -165,13 +167,20 @@ def _process_created(pid):
     return None  # the recorded launch window is used for POSIX fallback
 
 
+def _valid_run_time(value):
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def _run_pid_matches(run, pid, *, launcher=False, for_signal=False):
     if not pid:
         return False
     output = run["output"]
     input_dir = os.path.join(os.path.dirname(output), "input")
     started = run.get("started")
-    if started is not None and (type(started) not in (int, float) or not math.isfinite(started)):
+    if started is not None and not _valid_run_time(started):
         return False
     earliest = started - 2 if started is not None else None
     if launcher:
@@ -333,6 +342,20 @@ def _finished(run):
     return (-1, None)   # ended without leaving a status
 
 
+def _completion_seconds(run):
+    """A solver duration recorded for this run, never the age of a scene."""
+    manifest = _manifest_of_run(run)
+    completion = manifest.get("completion")
+    if not isinstance(completion, dict) or completion.get("status") != "completed":
+        return None
+    process = manifest.get("process")
+    if run.get("pid") and isinstance(process, dict) and process.get("pid") \
+            and process["pid"] != run["pid"]:
+        return None
+    seconds = completion.get("wall_seconds")
+    return seconds if _valid_run_time(seconds) and seconds >= 0 else None
+
+
 def run_status_text(run, now=None):
     """The Run Status line for a run, from its process, log and manifest."""
     now = time.time() if now is None else now
@@ -357,11 +380,15 @@ def run_status_text(run, now=None):
         return (f"Stopped by you {where}, {elapsed} into the run; the steps "
                 "already written stay on disk.")
     if code == 0:
-        return (f"Completed in {elapsed}"
+        duration = run.get("completion_seconds")
+        timing = (f" in {_elapsed(duration)}" if duration is not None
+                  else "" if run.get("already_finished") else f" in {elapsed}")
+        return (f"Completed{timing}"
                 f"{f', {progress[1]} time steps' if progress else ''} (exit "
                 "status 0). Press Open Results to view it.")
     if code == -1 and not signal_number:
-        return (f"Ended {where}, {elapsed} into the run, without reporting "
+        timing = "" if run.get("already_finished") else f", {elapsed} into the run"
+        return (f"Ended {where}{timing}, without reporting "
                 "an exit status; see Open Log.")
     reason = _stopped_reason(tail, _manifest_of_run(run))
     if signal_number:
@@ -402,6 +429,10 @@ def poll_runs():
             if result is not None:
                 run["result"] = result
                 run["ended"] = time.time()
+                # The first poll on reload can be hours after the solver
+                # exited. Snapshot the solver's own measurement just once.
+                if result == (0, None):
+                    run["completion_seconds"] = _completion_seconds(run)
                 handle = run.pop("log_handle", None)
                 if handle is not None:
                     try:
@@ -409,6 +440,7 @@ def poll_runs():
                     except OSError:
                         pass
             else:
+                run.pop("already_finished", None)
                 active = True
         node = _node_of(run)
         text = run_status_text(run)
@@ -696,11 +728,16 @@ def reattach_run(parent):
         return None
     kind = record.get("kind", "background")
     log = record.get("log") or os.path.join(output, "log.txt")
+    started = record.get("started")
+    if (kind not in ("background", "terminal") or not isinstance(log, str)
+            or not _valid_run_time(started)
+            or (record.get("pid") is not None and type(record["pid"]) is not int)):
+        return None
     run = {"output": output, "node": parent.path(),
            "session_id": parent.sessionId(), "kind": kind, "popen": None,
            "pid": record.get("pid"),
            "launcher_pid": _read_launcher_pid(output),
-           "started": float(record.get("started", time.time())), "log": log,
+           "started": float(started), "log": log, "already_finished": True,
            "binary": record.get("binary"), "result": None,
            "process_created": record.get("process_created")}
     _runs()[output] = run

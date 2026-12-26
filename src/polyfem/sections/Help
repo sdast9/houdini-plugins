@@ -23,6 +23,11 @@ units and typical values.
   __Working Directory__ to a folder for this simulation. Type it as
   `$HIP/sim/` to keep it next to the scene: moving the scene folder then
   keeps every input.
+# __Solver Info__ runs the selected executable with `--build_info`.
+  It shows the compiled revision and compares its executable hash with
+  the run manifest in this Working Directory. Use it with a trusted
+  binary. __Copy Report__ copies the version and local paths. Check
+  Setup never launches the executable.
 # __Geometry tab__: pick a Gmsh `.msh` volume mesh (tetrahedra or
   hexahedra) in __Mesh File__. Each physical group of the file becomes a
   __subdomain__, numbered by sorted tag (elements without a group come

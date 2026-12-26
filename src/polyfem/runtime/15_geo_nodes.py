@@ -299,26 +299,48 @@ def _write_sop_surface_obj(sop_geo, dst_path):
         sop_geo.pointFloatAttribValuesAsString(
             "P", float_type=hou.numericData.Float64),
         dtype=np.float64).reshape(-1, 3)
-    tris = []
+    invalid = np.flatnonzero(~np.isfinite(pts).all(axis=1))
+    if len(invalid):
+        raise hou.NodeError(f"Obstacle point {invalid[0]} has a non-finite position.")
+    tris, owners = [], []
     for prim in sop_geo.prims():
         if prim.type() != hou.primType.Polygon:
             continue
         verts = [v.point().number() for v in prim.vertices()]
-        if len(verts) < 3:
-            continue
+        if not prim.isClosed() or len(verts) < 3 or len(set(verts)) != len(verts):
+            raise hou.NodeError(f"Obstacle primitive {prim.number()} must be a closed "
+                                "polygon with at least three distinct vertices. "
+                                "Remove curves or convert them to faces.")
         v0 = verts[0]
         for i in range(1, len(verts) - 1):
             tris.append((v0, verts[i], verts[i + 1]))
+            owners.append(prim.number())
     if not tris:
         return {"n_points": n_pts, "n_tris": 0}
-    os.makedirs(os.path.dirname(os.path.abspath(dst_path)), exist_ok=True)
-    tmp_path = dst_path + ".tmp"
-    with open(tmp_path, "w") as handle:
-        for x, y, z in pts.tolist():
-            handle.write(f"v {x!r} {y!r} {z!r}\n")
-        for a, b, c in tris:
-            handle.write(f"f {a + 1} {b + 1} {c + 1}\n")
-    os.replace(tmp_path, dst_path)
+    # A fan can fold over on itself for a concave polygon. Do not silently
+    # turn a curve or a degenerate face into an obstacle contact surface.
+    xyz = pts[np.asarray(tris)]
+    normals = np.cross(xyz[:, 1] - xyz[:, 0], xyz[:, 2] - xyz[:, 0])
+    del xyz
+    starts = np.r_[0, np.flatnonzero(np.diff(owners)) + 1]
+    face_normals = np.add.reduceat(normals, starts, axis=0)
+    reference = np.repeat(face_normals, np.diff(np.r_[starts, len(tris)]), axis=0)
+    area = np.einsum("ij,ij->i", normals, reference)
+    bad = np.flatnonzero((area <= 0) | ~np.isfinite(area))
+    if len(bad):
+        raise hou.NodeError(f"Obstacle primitive {owners[bad[0]]} produces a zero-area "
+                            "or folded triangle. Repair or triangulate it upstream.")
+    directory = os.path.dirname(os.path.abspath(dst_path))
+    os.makedirs(directory, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".polyfem_obj_", dir=directory) as stage:
+        candidate = os.path.join(stage, os.path.basename(dst_path))
+        with open(candidate, "w", encoding="ascii", newline="\n") as handle:
+            for start in range(0, n_pts, 16384):
+                for x, y, z in pts[start:start + 16384].tolist():
+                    handle.write(f"v {x!r} {y!r} {z!r}\n")
+            for a, b, c in tris:
+                handle.write(f"f {a + 1} {b + 1} {c + 1}\n")
+        os.replace(candidate, dst_path)
     return {"n_points": n_pts, "n_tris": len(tris)}
 
 
@@ -406,6 +428,10 @@ def _load_sop_mesh(kwargs):
         if stats["n_skin"]:
             _status(f"Geometry {geo_number}: exported the solid mesh and skipped "
                     f"{stats['n_skin']} accompanying polygon faces.")
+        if stats["n_uncertain"]:
+            _status(f"Geometry {geo_number}: validity could not be confirmed for "
+                    f"{stats['n_uncertain']:,} hexahedra. Inspect msh_uncertain_hexes "
+                    "on the MSH Reader before running.")
         for note in _sop_subdomain_notes(sop_geo, geo_number):
             _status(note)
     return True

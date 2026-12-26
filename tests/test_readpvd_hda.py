@@ -799,10 +799,14 @@ def main():
                            node.evalParm("color_max")]),
                  np.array([truth.min(), truth.max()]),
                  "all-frames auto range matches displayed values")
-    # The every-frame scan is memoized: it caches the per-frame values keyed on
-    # the scan settings, so a same-settings rerun reuses them instead of
-    # re-parsing. Poison the cached values and confirm the rerun reads them.
+    # Min/max scans stream. Interior percentiles can reuse bounded rows.
     phm = node.hdaModule()
+    assert not phm._SCAN_CACHE
+    node.setParms({"range_percentile": 1, "range_percentilesx": 5.0,
+                   "range_percentilesy": 95.0})
+    phm.autoscale_all({"node": node})
+    assert_close(np.array([node.evalParm("color_min"), node.evalParm("color_max")]),
+                 np.percentile(truth, [5, 95]), "percentiles match displayed values")
     assert phm._SCAN_CACHE.get("key") == phm._scan_key(node, pvd)
     phm._SCAN_CACHE["rows"] = [(frame, timestep, np.full(4, 42.0, np.float32))
                                for frame, timestep, _ in phm._SCAN_CACHE["rows"]]

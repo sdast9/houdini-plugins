@@ -11,6 +11,7 @@ Run: hython tests/test_material_file_staging.py
 No gmsh and no PolyFEM binary needed.
 """
 
+import json
 import os
 import tempfile
 
@@ -103,9 +104,16 @@ def check_same_name_two_bodies(root):
     staged1 = pick(node, mod, "fib_file1_1", first)
     staged2 = pick(node, mod, "fib_file2_1", second)
     assert staged1 != staged2, (staged1, staged2)
-    mod.build_params(node)
-    rows1 = exported_rows(input_dir, "FIB_1_1")[:count]
-    rows2 = exported_rows(input_dir, "FIB_2_1")[count:]
+    with open(mod.build_params(node)) as handle:
+        materials = json.load(handle)["materials"]
+    # PolyFEM reads a single per-element field across bodies of one model.
+    # Check what the solver actually receives, including the second body's rows.
+    directions = [m["fiber_direction"] for m in materials]
+    assert len(directions) == 2 and directions[0] == directions[1], directions
+    assert directions[0]["path"] == "fibers.vtk"
+    rows = exported_rows(input_dir, directions[0]["field"])
+    assert rows.shape == (2 * count, 3)
+    rows1, rows2 = rows[:count], rows[count:]
     assert np.allclose(rows1, [1, 0, 0]), rows1[:2]
     assert np.allclose(rows2, [0, 1, 0]), rows2[:2]
 

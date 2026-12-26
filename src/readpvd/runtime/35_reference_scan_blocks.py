@@ -76,14 +76,23 @@ def _coincidence_groups(points, body=None):
     display averages over a vertex.
     """
     keys = np.round(np.asarray(points, dtype=np.float64), 9)
-    if body is not None and len(body) == len(keys):
-        keys = np.column_stack((keys, np.rint(np.asarray(
-            body, dtype=np.float64).reshape(len(keys), -1)[:, 0])))
-    _, index, inverse = np.unique(
-        keys, axis=0, return_index=True, return_inverse=True)
-    inverse = np.asarray(inverse).ravel()
-    representative = np.zeros(len(points), dtype=np.float64)
-    representative[index] = 1.0
+    columns = list(keys.T)
+    if body is not None and len(keys) and len(body) == len(keys):
+        columns.append(np.rint(np.asarray(
+            body, dtype=np.float64).reshape(len(keys), -1)[:, 0]))
+    # Stable sort preserves both np.unique(axis=0)'s lexicographic ids and
+    # the first input point as the representative. Avoid the structured
+    # record comparisons and full sorted matrix on discontinuous meshes.
+    order = np.lexsort(columns[::-1])
+    first = np.zeros(len(points), dtype=bool)
+    first[:1] = True
+    for column in columns:
+        ordered = column[order]
+        first[1:] |= ordered[1:] != ordered[:-1]
+    inverse = np.empty(len(points), dtype=np.int64)
+    inverse[order] = np.cumsum(first) - 1
+    representative = np.empty(len(points), dtype=np.float64)
+    representative[order] = first
     return inverse, representative
 
 
@@ -110,15 +119,32 @@ def _interior_face_bits(conn, family, inverse, body=None):
     conn = np.asarray(conn, dtype=np.int64)
     if not len(conn):
         return np.zeros(0, dtype=np.int64)
-    faces = conn[:, prim_order][:, face_index]          # (cells, faces, k)
+    faces = conn[:, prim_order[face_index]]            # (cells, faces, k)
     cells, n_faces, _ = faces.shape
-    keys = np.sort(inverse[faces].reshape(cells * n_faces, -1), axis=1)
+    keys = inverse[faces].reshape(cells * n_faces, -1)
+    keys.sort(axis=1)
+    face_body = None
     if body is not None and len(body) == len(inverse):
         body = np.rint(np.asarray(body, dtype=np.float64).ravel())
-        keys = np.column_stack((keys, body[faces[:, :, 0].ravel()]))
-    order = np.lexsort(keys.T[::-1])
-    ordered = keys[order]
-    same = np.all(ordered[1:] == ordered[:-1], axis=1)
+        face_body = body[faces[:, :, 0].ravel()]
+    # Lossless integer packing only when all vertex ids fit, and only
+    # within one body. Larger meshes and interfaces retain the full key.
+    bits = int(np.max(inverse)).bit_length()
+    if (bits * keys.shape[1] <= 63
+            and (face_body is None or np.all(face_body == face_body[0]))):
+        packed = keys[:, 0].astype(np.int64, copy=True)
+        for column in keys.T[1:]:
+            packed <<= bits
+            packed |= column
+        order = np.argsort(packed)
+        ordered = packed[order]
+        same = ordered[1:] == ordered[:-1]
+    else:
+        if face_body is not None:
+            keys = np.column_stack((keys, face_body))
+        order = np.lexsort(keys.T[::-1])
+        ordered = keys[order]
+        same = np.all(ordered[1:] == ordered[:-1], axis=1)
     shared = np.zeros(len(keys), dtype=bool)
     shared[1:] |= same
     shared[:-1] |= same
@@ -149,6 +175,7 @@ def _nodal_average(values, inverse):
 # value; a settings or file change invalidates it. Bounded so a huge sequence
 # is recomputed rather than pinned in RAM.
 _SCAN_CACHE = {}
+_EXTREMA_CACHE = {}
 _SCAN_CACHE_MAX_BYTES = 64 << 20
 _SCAN_CACHE_MAX_SINGLE_ROW_BYTES = 96 << 20
 _SCAN_CACHE_MAX_ROWS = 32768
@@ -168,6 +195,18 @@ def _scan_key(node, path):
             frame_step(node, node.evalParm("reference_frame")),
             _menu_token(node, "reference_mode"),
             node.evalParm("visible_bodies").strip())
+
+
+def _range_inputs(path, count, progress, start):
+    """Fixed-size identity of the PVD, VTM pointers and result files."""
+    digest = hashlib.blake2b(digest_size=16)
+    digest.update(os.fsencode(repr(_file_key(path))))
+    for step in range(count):
+        if step % 128 == 0:
+            progress.updateLongProgress(start + .05 * step / count,
+                                        "Checking result files")
+        digest.update(os.fsencode(repr(_frame_signature(path, step))))
+    return digest.digest()
 
 
 def _scan_displayed_values(node, path, cache_rows=True):
@@ -229,7 +268,7 @@ def _scan_frames(node, path, frames=None):
     for frame in (range(len(entries)) if frames is None else frames):
         timestep = entries[frame][0]
         try:
-            mesh = load_block(path, frame, block)
+            mesh = load_block(path, frame, block, fallback=False)
         except Exception:
             yield frame, timestep, None
             continue
@@ -276,7 +315,7 @@ def _build_block_geometry(mesh, block_name, slug, colors, values, components):
     """Build one supplementary block in a standalone geometry (bulk attrs)."""
     block = hou.Geometry()
     positions = np.ascontiguousarray(mesh["points"], dtype=np.float64)
-    block.createPoints(positions.tolist())
+    _create_mesh_points(block, positions)
     n = len(positions)
 
     block.addAttrib(hou.attribType.Point, "Cd", (1.0, 1.0, 1.0),

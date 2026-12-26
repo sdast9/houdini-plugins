@@ -126,8 +126,9 @@ def build_legend_tab():
             hou.IntParmTemplate(
                 "overlay_margin", "Overlay Margin (Pixels)", 1,
                 default_value=(24,), min=0, max=1000,
-                help="Distance in pixels between the overlay legend and the "
-                     "viewport edges."),
+                help="Requested inset in pixels. The overlay stays inside "
+                     "the viewport and leaves room for Houdini's camera "
+                     "controls, state name and axes."),
             hou.IntParmTemplate(
                 "overlay_width", "Overlay Bar Width (Pixels)", 1,
                 default_value=(28,), min=8, max=500,
@@ -135,7 +136,8 @@ def build_legend_tab():
             hou.IntParmTemplate(
                 "overlay_height", "Overlay Bar Height (Pixels)", 1,
                 default_value=(260,), min=40, max=2000,
-                help="Height of the overlay color bar in pixels.")):
+                help="Requested height in pixels. Short viewports fit the bar "
+                     "and reduce the number of visible labels as needed.")):
         template.setConditional(
             hou.parmCondType.DisableWhen, overlay_legend_off)
         legend.addParmTemplate(template)

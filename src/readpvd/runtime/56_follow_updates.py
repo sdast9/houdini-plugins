@@ -98,11 +98,12 @@ def autoscale_all(kwargs):
         return
     percentiles = tuple(sorted(node.evalParmTuple("range_percentiles"))) \
         if node.evalParm("range_percentile") else (0.0, 100.0)
-    interior = percentiles != (0.0, 100.0)
     try:
-        limits, sampled = _all_frame_range(
-            _scan_displayed_values(node, path, cache_rows=interior),
-            percentiles, node.evalParm("color_scale") == 1)
+        with _progress("Finding the range across all frames") as progress:
+            limits, sampled, skipped = _sequence_range(
+                node, path, percentiles, node.evalParm("color_scale") == 1, progress)
+    except hou.OperationInterrupted:
+        return  # The previous range remains on screen.
     except Exception as exc:
         _message(f"Could not scan PVD sequence: {exc}")
         return
@@ -111,10 +112,49 @@ def autoscale_all(kwargs):
     else:
         _message("No valid values were found for the selected color scale.")
     update_color_status(kwargs)
+    if skipped:
+        status = node.parm("color_status")
+        status.set(f"{status.eval()} Skipped {skipped} step(s) with no matching field. "
+                   "Use Check Sequence to inspect the files.")
     if sampled:
         status = node.parm("color_status")
         status.set(f"{status.eval()} Percentiles estimated from a bounded "
                    f"sample of {sampled:,} values.")
+
+
+def _sequence_range(node, path, percentiles, positive, progress):
+    """Stream extrema. Reuse only a complete scan of unchanged inputs."""
+    count = len(read_pvd(path))
+    inputs = _range_inputs(path, count, progress, 0.0)
+    key = _scan_key(node, path)
+    interior = percentiles != (0.0, 100.0)
+    if (not interior and _EXTREMA_CACHE.get("key") == key
+            and _EXTREMA_CACHE["positive"] == positive
+            and _EXTREMA_CACHE["inputs"] == inputs):
+        return _EXTREMA_CACHE["limits"], 0, 0
+    if _SCAN_CACHE.get("inputs") != inputs:
+        _SCAN_CACHE.clear()
+
+    scanned = skipped = 0
+
+    def rows():
+        nonlocal scanned, skipped
+        for row in _scan_displayed_values(node, path, cache_rows=interior):
+            scanned += 1
+            skipped += row[2] is None
+            progress.updateLongProgress(.05 + .90 * min(1, scanned / max(count, 1)),
+                                        f"Step {scanned} of {count}")
+            yield row
+
+    limits, sampled = _all_frame_range(rows(), percentiles, positive)
+    if inputs != _range_inputs(path, count, progress, .95):
+        _SCAN_CACHE.clear()
+        raise VtuParseError("Results changed during the scan. Refresh and try again.")
+    if _SCAN_CACHE.get("key") == key:
+        _SCAN_CACHE["inputs"] = inputs
+    if not interior and limits is not None and scanned == count and not skipped:
+        _EXTREMA_CACHE.update(key=key, positive=positive, inputs=inputs, limits=limits)
+    return limits, sampled, skipped
 
 
 def _all_frame_range(rows, percentiles, positive_only):
@@ -210,15 +250,6 @@ def update_color_status(kwargs):
     node = kwargs["node"]
     field = node.evalParm("color_attrib")
     components = _available_fields(node).get(field, 0)
-    if not components and _menu_token(node, "field_time_scope") != "current":
-        block = _source_block_token(node)
-        frames, _ = _sequence_metadata(node)
-        for frame_meta in frames:
-            components = _available_fields_from_fields(
-                frame_meta.get(block, {}), bool(node.evalParm("derived"))
-            ).get(field, 0)
-            if components:
-                break
     if components:
         reduction = REDUCTION_LABELS.get(
             _menu_token(node, "color_reduction"), "Automatic Value")
@@ -229,9 +260,8 @@ def update_color_status(kwargs):
     elif not field:
         status = "No color field is selected."
     else:
-        status = (
-            f"Unavailable: '{field}'. The result uses the neutral "
-            "Unavailable Field Color.")
+        status = (f"Unavailable: '{field}' on {_source_block_token(node)} at this step. "
+                  "Check the Source Block and output step.")
     parm = node.parm("color_status")
     if parm is not None:
         parm.set(status)

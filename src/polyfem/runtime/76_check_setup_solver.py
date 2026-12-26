@@ -1,3 +1,38 @@
+def _check_working_directory(path, errors, notes):
+    """Report real directory conflicts without creating any trial files."""
+    if not path.strip():
+        errors.append("Working Directory is empty: choose the folder this "
+                      "node writes the simulation's input and output to.")
+        return
+    directory = os.path.abspath(path)
+    parent = directory
+    while not os.path.lexists(parent) and os.path.dirname(parent) != parent:
+        parent = os.path.dirname(parent)
+    if not os.path.isdir(parent):
+        errors.append(f"Working Directory is blocked by {parent}. Choose a folder "
+                      "or rename the file at that path.")
+        return
+    if not os.path.isdir(directory):
+        if not os.access(parent, os.W_OK | os.X_OK):
+            errors.append(f"Working Directory cannot be created under {parent}. "
+                          "Choose a writable folder.")
+        else:
+            notes.append(f"Working Directory {path} does not exist yet and will be "
+                         "created when the input is written.")
+        return
+    for name in ("input", "output"):
+        subdir = os.path.join(directory, name)
+        if os.path.lexists(subdir) and not os.path.isdir(subdir):
+            errors.append(f"Working Directory needs a folder at {subdir}. "
+                          "Rename the conflicting file or choose another working directory.")
+        elif not os.access(subdir if os.path.isdir(subdir) else directory, os.W_OK | os.X_OK):
+            errors.append(f"Working Directory cannot write to {subdir}. "
+                          "Check folder permissions or choose another location.")
+    params = os.path.join(directory, "input", "params.json")
+    if os.path.isdir(params):
+        errors.append(f"Working Directory contains a folder where a file is needed: {params}")
+
+
 def check_setup(parent, purpose="check", cache=None, *, raise_shared=False):
     """Find setup problems before PolyFEM does.
 
@@ -11,12 +46,7 @@ def check_setup(parent, purpose="check", cache=None, *, raise_shared=False):
     errors, warnings, notes = [], [], []
     working_dir = parent.evalParm("working_dir")
     resource_dir = os.path.abspath(os.path.join(working_dir, "input"))
-    if not working_dir.strip():
-        errors.append("Working Directory is empty: choose the folder this "
-                      "node writes the simulation's input and output to.")
-    elif not os.path.isdir(working_dir):
-        notes.append(f"Working Directory {working_dir} does not exist yet; "
-                     "it is created when the input is written.")
+    _check_working_directory(working_dir, errors, notes)
     if purpose != "write":
         binary = _resolved_binary(parent.evalParm("polyfem_bin").strip())
         if not binary:
@@ -75,7 +105,15 @@ def check_setup(parent, purpose="check", cache=None, *, raise_shared=False):
             errors.append(f"Geometry {geo}: the mesh is not loaded; pick its "
                           "file again.")
             continue
-        source = parent.node(f"geo_{geo}").geometry()
+        reader = parent.node(f"geo_{geo}")
+        try:
+            source = reader.geometry()
+        except hou.Error:
+            source = None
+        if source is None or reader.errors():
+            detail = " ".join(reader.errors()).strip()
+            errors.append(f"Geometry {geo} failed to load. Check the mesh and reload it. {detail}")
+            continue
         duplicates = _msh_duplicate_elements(source)
         if duplicates:
             errors.append(
@@ -89,6 +127,12 @@ def check_setup(parent, purpose="check", cache=None, *, raise_shared=False):
         if obstacle:
             obstacles.append(geo)
             continue
+        for name, label in (("msh_invalid_cells", "nonpositive volume or Jacobian"),
+                            ("msh_uncertain_hexes", "unresolved hexahedron quality")):
+            group = source.findPrimGroup(name)
+            if group is not None and group.primCount():
+                warnings.append(f"Geometry {geo} has {group.primCount():,} element(s) with "
+                                f"{label}. Inspect group {name} in MSH Reader.")
         if source.countPrimType(hou.primType.Tetrahedron) \
                 + source.countPrimType(hou.primType.Hexahedron) == 0:
             errors.append(
@@ -554,10 +598,11 @@ def _expert_notes(parent):
     if not changed:
         return []
     shown = "; ".join(changed[:12]) + ("; ..." if len(changed) > 12 else "")
-    return [f"Show Expert Controls is off, but {len(changed)} expert "
-            f"setting{'s' if len(changed) != 1 else ''} differ from the "
-            f"default and still apply: {shown} (Main tab: Show Expert "
-            "Controls shows them)."]
+    subject = ("1 expert setting differs from its default and still applies"
+               if len(changed) == 1 else
+               f"{len(changed)} expert settings differ from their defaults and still apply")
+    return [f"Show Expert Controls is off, but {subject}. {shown}. "
+            "Turn on Show Expert Controls on the Main tab to review."]
 
 
 def setup_report_text(report, when=None):
@@ -565,14 +610,15 @@ def setup_report_text(report, when=None):
     stamp = (when or datetime.datetime.now()).strftime("%Y-%m-%d %H:%M:%S")
     errors, warnings, notes = (report["errors"], report["warnings"],
                                report["notes"])
-    if not errors and not warnings:
-        head = f"Checked {stamp}: no problems found."
+    if errors:
+        summary = f"Fix {len(errors)} error{'s' if len(errors) != 1 else ''} before running"
+        if warnings:
+            summary += f" and review {len(warnings)} warning{'s' if len(warnings) != 1 else ''}"
+    elif warnings:
+        summary = f"No errors. Review {len(warnings)} warning{'s' if len(warnings) != 1 else ''} before running"
     else:
-        head = (f"Checked {stamp}: {len(errors)} error"
-                f"{'s' if len(errors) != 1 else ''} (PolyFEM cannot run "
-                f"this), {len(warnings)} warning"
-                f"{'s' if len(warnings) != 1 else ''} (legal, but usually "
-                "wrong).")
+        summary = "no problems found"
+    head = f"Checked {stamp}: {summary}."
     lines = [head]
     lines.extend("ERROR: " + item for item in errors)
     lines.extend("WARNING: " + item for item in warnings)

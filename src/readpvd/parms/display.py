@@ -169,11 +169,10 @@ def build_display_tab():
         "autoscale_all", "Auto Range: All Frames (scans sequence)",
         script_callback="hou.phm().autoscale_all(kwargs)",
         script_callback_language=hou.scriptLanguage.Python,
-        help="Scans the selected field over the complete PVD sequence to find "
-             "the global range. This must read every frame once, so it can "
-             "take a while for long sequences of large meshes -- unavoidable, "
-             "the values live inside each file. Use Auto Range: Current Frame "
-             "for an instant range from the displayed frame.")
+        help="Find the selected field's range across the sequence. Press Esc "
+             "to cancel and keep the current range. Repeating a complete "
+             "minimum and maximum scan checks the files and reuses the limits "
+             "if nothing changed. Use Auto Range: Current Frame to skip the scan.")
     autoscale_all_btn.setConditional(
         hou.parmCondType.DisableWhen, "{ range_lock == 1 }")
     disp.addParmTemplate(autoscale_all_btn)

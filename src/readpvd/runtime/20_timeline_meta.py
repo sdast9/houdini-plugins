@@ -37,7 +37,7 @@ def scene_record(node):
     try:
         with open(path) as handle:
             record = json.load(handle)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         record = None
     if not isinstance(record, dict) \
             or record.get("schema") != SCENE_RECORD_SCHEMA:
@@ -71,18 +71,24 @@ def time_mapping(node):
         if not isinstance(line, dict):
             return None
         try:
-            return ((float(line["start_frame"]) - 1.0) / float(line["fps"]),
-                    float(line["time_scale"]), float(line["t0"]))
-        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            fps, scale = float(line["fps"]), float(line["time_scale"])
+            start = (float(line["start_frame"]) - 1.0) / fps
+            t0 = float(line["t0"])
+            if fps > 0 and scale > 0 and all(map(math.isfinite, (fps, scale, start, t0))):
+                return start, scale, t0
             return None
-    if isinstance(line, dict) and "t0" in line:
+        except (KeyError, TypeError, ValueError, ZeroDivisionError, OverflowError):
+            return None
+    try:
         t0 = float(line["t0"])
-    else:
+    except (KeyError, TypeError, ValueError, OverflowError):
+        t0 = math.nan
+    if not math.isfinite(t0):
         times = _pvd_times(node)
         t0 = times[0] if times else 0.0
     scale = float(node.evalParm("time_scale"))
     return (hou.frameToTime(node.evalParm("time_start_frame")),
-            scale if scale > 0 else 1.0, t0)
+            scale if math.isfinite(scale) and scale > 0 else 1.0, t0)
 
 
 def entry_index(node, frame=None):
@@ -91,7 +97,10 @@ def entry_index(node, frame=None):
     mapping = time_mapping(node)
     if mapping is None:
         return int(frame)
-    times = _pvd_times(node)
+    return _step_for_frame(_pvd_times(node), mapping, frame)
+
+
+def _step_for_frame(times, mapping, frame):
     if not times:
         return 0
     start, scale, t0 = mapping
@@ -117,7 +126,10 @@ def entry_frame(node, index):
     mapping = time_mapping(node)
     if mapping is None:
         return float(index)
-    times = _pvd_times(node)
+    return _frame_for_step(_pvd_times(node), mapping, index)
+
+
+def _frame_for_step(times, mapping, index):
     if not times:
         return 0.0
     start, scale, t0 = mapping
@@ -178,9 +190,10 @@ def run_manifest(node_or_path):
     try:
         with open(manifest_path, encoding="utf-8") as handle:
             data = json.load(handle)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         data = None
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or (data.get("completion") is not None
+                                      and not isinstance(data["completion"], dict)):
         data = None
     if len(_MANIFEST_CACHE) > 8:
         _MANIFEST_CACHE.clear()
@@ -208,7 +221,16 @@ def run_summary_text(node):
         return "Load a PVD file."
     manifest = run_manifest(pvd)
     if not manifest:
+        if os.path.isfile(os.path.join(os.path.dirname(pvd), "run-manifest.json")):
+            return "Run manifest incomplete or unreadable. Refresh after writing finishes."
         return "No run-manifest.json found next to this PVD."
+    try:
+        return _run_summary(manifest)
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return "Unreadable run statistics. Check run-manifest.json or refresh after writing."
+
+
+def _run_summary(manifest):
     completion = manifest.get("completion") or {}
     status = completion.get("status") or "unknown"
     exit_code = completion.get("exit_status")
@@ -216,9 +238,9 @@ def run_summary_text(node):
     rss = completion.get("peak_rss_mb")
     head = [f"Status: {status}" + (
         f" (exit {exit_code})" if exit_code is not None else "")]
-    if isinstance(wall, (int, float)):
+    if isinstance(wall, (int, float)) and math.isfinite(wall):
         head.append(f"Wall: {_format_duration(wall)}")
-    if isinstance(rss, (int, float)):
+    if isinstance(rss, (int, float)) and math.isfinite(rss):
         head.append(f"Peak RSS: {rss / 1024.0:.2f} GB" if rss >= 1024
                     else f"Peak RSS: {rss:.0f} MB")
     lines = [" | ".join(head)]
@@ -282,7 +304,11 @@ def _step_health_tag(node, step_index):
         flags.append(str(outcome))
     if match.get("al_stagnation"):
         flags.append("AL stagnation")
-    retunes = int(match.get("stall_retunes") or 0)
+    try:
+        retunes = int(match.get("stall_retunes") or 0)
+    except (TypeError, ValueError, OverflowError):
+        retunes = 0
+        flags.append("invalid retune count")
     if retunes:
         flags.append(f"{retunes} stall retune{'s' if retunes != 1 else ''}")
     return f"  [{', '.join(flags)}]" if flags else ""
@@ -368,12 +394,8 @@ def _sequence_metadata(node):
 
 def _selected_fields(node):
     metadata = _frame_metadata(node)
-    if not metadata:
-        return "", {}
     selected = _source_block_token(node)
-    if selected not in metadata:
-        selected = next(iter(metadata))
-    return selected, metadata[selected]
+    return selected, metadata.get(selected, {})
 
 
 def _requirements(fields):

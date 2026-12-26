@@ -45,8 +45,8 @@ def color_field_menu(kwargs):
         if scope != "current":
             count = counts.get(name, 0)
             label += (
-                " [all frames]" if count == frame_count
-                else f" [{count}/{frame_count} frames]")
+                " [all frames]" if count == len(frames)
+                else f" [{count}/{len(frames)} frames]")
         result.extend((name, label))
     return result
 
@@ -155,19 +155,14 @@ def _available_body_ids(node):
         info = frame_field_info(path, frame)
     except Exception:
         info = {}
-    if info:
-        block_name = selected if selected in info else next(iter(info))
-        if "body_ids" not in info[block_name].get("point_data", {}):
-            return []
+    if info and "body_ids" not in info.get(selected, {}).get("point_data", {}):
+        return []
     try:
         block_paths = _frame_block_paths(path, frame)
     except Exception:
         return []
     block_path = block_paths.get(selected)
     if not block_path or not os.path.isfile(block_path):
-        block_path = next(
-            (p for p in block_paths.values() if os.path.isfile(p)), None)
-    if not block_path:
         return []
     try:
         body = read_mesh_point_field(block_path, "body_ids")
@@ -240,25 +235,28 @@ def sync_available_options(kwargs):
     """Keep all user-selectable data choices valid for the active block."""
     node = kwargs["node"]
     metadata = _frame_metadata(node)
-    if not metadata and node.evalParm("PVD_file") \
-            and node.evalParm("source_block"):
-        # Transient empty read (a running sim mid-write on this frame's
-        # files): leave every selection parm exactly as the user set it
-        # instead of resetting block/color/visibility to defaults.
-        node.setParms({name: 0 for name in (
-            "has_solution_data", "has_glyph_data", "has_fiber_data", "has_multibody",
-            "has_block_volume", "has_block_surface", "has_block_contact", "has_block_points")})
-        node.parm("availability_status").set(
-            "Current frame unreadable (sim writing?); keeping settings.")
-        return
     block_tokens = _menu_tokens(source_block_menu({"node": node}))
     selected_block = _source_block_token(node)
-    if not selected_block or (selected_block not in metadata
+    if not selected_block or (metadata and selected_block not in metadata
                               and _absent_from_completed_sequence(node, selected_block)):
         selected_block = block_tokens[0] if block_tokens else ""
         node.parm("source_block").set(selected_block)
 
-    _, fields = _selected_fields(node)
+    if selected_block and selected_block not in metadata and node.evalParm("PVD_file"):
+        # A solver can write the blocks of a frame one at a time. Keep the
+        # field, component and visibility selections until this one arrives.
+        flags = dict.fromkeys(("has_solution_data", "has_glyph_data", "has_fiber_data",
+                               "has_multibody"), 0)
+        for slug in ("volume", "surface", "contact", "points"):
+            flags[f"has_block_{slug}"] = int(slug.title() in metadata)
+        node.setParms(flags)
+        reason = (f"{selected_block} unavailable at this step." if metadata
+                  else "Current frame unreadable.")
+        node.parm("availability_status").set(
+            f"{reason} Read PVD is keeping settings. Refresh after writing or use Check Sequence.")
+        return
+
+    fields = metadata.get(selected_block, {})
     requirements = _requirements(fields)
     derived = bool(node.evalParm("derived"))
     color_tokens = _menu_tokens(color_field_menu({"node": node}))
@@ -362,6 +360,30 @@ def _autocenter_clip(node):
         longest = int(np.argmax(high - low))
         for i, parm in enumerate(normal_parms):
             parm.set(1.0 if i == longest else 0.0)
+
+
+def center_clip(kwargs):
+    """Fit the cut to the active block and visible bodies before clipping."""
+    node = kwargs["node"]
+    origin = node.parmTuple("clip_origin")
+    if any(p.isLocked() or p.keyframes() or p.getReferencedParm() != p
+           for p in origin):
+        _message("Plane Origin is locked, animated or linked. "
+                 "Its values have been kept.")
+        return
+    try:
+        result = node.node("OUT_result").geometry()
+        if result is None or not result.intrinsicValue("pointcount"):
+            _message("No visible result to center on. Check Source Block and Visible Bodies.")
+            return
+        bounds = result.boundingBox()
+        if not bounds.isValid() or not all(map(math.isfinite, bounds.center())):
+            _message("Cannot center on invalid coordinates. Check the current result.")
+            return
+        with hou.undos.group("Center clip on visible result"):
+            origin.set(tuple(bounds.center()))
+    except hou.Error as error:
+        _message(f"Could not center the clip. {error}")
 
 
 def source_changed(kwargs):

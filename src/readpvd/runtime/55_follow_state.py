@@ -213,6 +213,27 @@ def toggle_follow_running(kwargs, restoring=False):
     tick(force=True)
 
 
+def _frame_after_load(node):
+    """Let the file parameter finish changing before cooking the display."""
+    if not hou.isUIAvailable():
+        return
+    # Cooking from inside the PVD callback can build the entire topology
+    # twice. A one-shot callback also lets rapid file changes supersede a
+    # pending view reset. Never follow a replacement node at the same path.
+    sid = node.sessionId()
+    path = node.evalParm("PVD_file")
+
+    def frame():
+        try:
+            current = hou.nodeBySessionId(sid)
+            if current is not None and current.evalParm("PVD_file") == path:
+                _frame_result(current)
+        except hou.Error:
+            pass  # Deleted or replaced while its file was loading.
+
+    hou.ui.postEventCallback(frame)
+
+
 def _frame_result(node):
     """Frame the Scene Viewer on the loaded result (interactive sessions)."""
     viewer = _scene_viewer()
@@ -220,7 +241,6 @@ def _frame_result(node):
         return
     try:
         output = node.node("output")
-        output.cook()
         bbox = output.geometry().boundingBox()
         if not bbox.isValid():
             return
@@ -261,6 +281,21 @@ def toggle_cache(kwargs):
     clear_cache(kwargs)
 
 
+def release_instance(sid):
+    """Release only the deleted reader's state. File caches serve other readers."""
+    _stop_following(sid)
+    _CACHE_CLEARED.discard(sid)
+    for cache in (_COOKED_FRAMES, _CACHE_CONTENTS, _CACHE_FRAME_BYTES, _FORCE_CURVES,
+                  _AUTOPLACED_LEGEND, _AUTOPLACED_GNOMON):
+        cache.pop(sid, None)
+    chart = _CHART_WINDOWS.pop(sid, None)
+    if chart is not None:
+        try:
+            chart.close()
+        except RuntimeError:
+            pass  # Qt may have destroyed the native window already.
+
+
 # Measured size of one cached frame per asset instance (bytes), updated
 # whenever the cache's input is already cooked.
 _CACHE_FRAME_BYTES = {}
@@ -277,9 +312,23 @@ def _physical_memory():
 def _cache_budget_bytes(asset):
     parm = asset.parm("cache_memory_gb")
     limit_gb = parm.eval() if parm is not None else 0.0
-    if limit_gb > 0:
-        return int(limit_gb * (1 << 30))
+    if math.isfinite(limit_gb) and limit_gb > 0:
+        return int(min(limit_gb * (1 << 30), sys.maxsize))
     return _physical_memory() // 2
+
+
+def _measure_cache_frame(sid, geo):
+    # The next maxframes evaluation can precede that step's data cook.
+    # A small rest frame must not raise the limit while larger frames are
+    # still resident. Keep a high-water mark until the cache is cleared.
+    if geo is None:
+        return
+    try:
+        size = int(geo.intrinsicValue("memoryusage"))
+    except (hou.Error, TypeError, ValueError):
+        return
+    if size > _CACHE_FRAME_BYTES.get(sid, 0):
+        _CACHE_FRAME_BYTES[sid] = size
 
 
 def cache_frame_limit(cache_node):
@@ -294,11 +343,9 @@ def cache_frame_limit(cache_node):
     source = cache_node.input(0)
     if source is not None and not source.needsToCook():
         try:
-            size = int(source.geometry().intrinsicValue("memoryusage"))
-        except (hou.Error, TypeError, ValueError):
-            size = 0
-        if size > 0:
-            _CACHE_FRAME_BYTES[key] = size
+            _measure_cache_frame(key, source.geometry())
+        except hou.Error:
+            pass
     size = _CACHE_FRAME_BYTES.get(key)
     if not size:
         return CACHE_FRAME_CEILING
@@ -376,27 +423,29 @@ def cache_status_text(node):
     node.evalParm("cache_epoch")   # ... and when Clear Cache is pressed
     if not node.evalParm("cache"):
         return "Cache off: every frame change reads its result file."
-    budget = _cache_budget_bytes(node) / float(1 << 30)
+    budget = _cache_budget_bytes(node)
     size = _CACHE_FRAME_BYTES.get(node.sessionId())
     cache_node = node.node("cache1")
     contents = (_cache_contents(node, cache_node)
                 if cache_node is not None else None)
-    if contents is None:
-        held = ""
-    elif contents[0] <= 1 and node.sessionId() in _CACHE_CLEARED:
-        held = ("Cleared: 0 frames cached. " if contents[0] == 0 else
-                f"Cleared: only the frame on screen is cached "
-                f"({contents[1]}). ")
-    else:
-        held = (f"{contents[0]} frame{'s' if contents[0] != 1 else ''} "
-                f"cached ({contents[1]}). ")
+    # Put count and estimated capacity first, even in a narrow parameter pane.
+    held = used = ""
+    if contents is not None:
+        count, memory = contents
+        if count <= 1 and node.sessionId() in _CACHE_CLEARED:
+            held = "Cleared: "
+        held += f"{count} frame{'s' if count != 1 else ''} cached"
+        used = f" | {memory} used"
     if not size:
-        return (f"{held}Limit {budget:.1f} GB; the frame size is measured "
-                "when the first frame is cached.")
-    frames = min(CACHE_FRAME_CEILING, max(1, int(budget * (1 << 30) // size)))
-    return (f"{held}Limit {budget:.1f} GB holds {frames} "
-            f"frame{'s' if frames != 1 else ''} of "
-            f"{size / float(1 << 30):.2f} GB; the oldest are dropped first.")
+        prefix = f"{held} | " if held else ""
+        return f"{prefix}{budget / (1 << 30):.1f} GB limit. Load a step to estimate capacity."
+    if size > budget:
+        return f"One frame exceeds the limit. Houdini keeps at least one.{used}"
+    frames = min(CACHE_FRAME_CEILING, budget // size)
+    measured = (f"{size / (1 << 20):.1f} MB" if size >= 1 << 20
+                else f"{size / 1024:.1f} KB")
+    capacity = f"~{frames} fit" if frames != 1 else "~1 fits"
+    return f"{held + ' / ' if held else ''}{capacity}{used} | Largest frame {measured}"
 
 
 def memory_status_text(node):
@@ -409,9 +458,7 @@ def memory_status_text(node):
     memory = _system_memory()
     if memory:
         total, available = memory
-        parts.append(f"System {(total - available) / gb:.1f} of "
-                     f"{total / gb:.1f} GB used, {available / gb:.1f} GB "
-                     "available")
+        parts.append(f"{available / gb:.1f} GB available of {total / gb:.1f} GB")
     return " | ".join(parts) or "Memory use is not available on this system."
 
 

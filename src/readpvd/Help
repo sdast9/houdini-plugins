@@ -29,9 +29,19 @@ Every parameter has a tooltip: hover over its label for details.
 # Set __PVD File__ (or press __Open Results__ on the PolyFEM node).
 # Scrub the playbar. __Refresh / Set Playbar__ picks up the steps of a run
   that is still going, and a run written again into the same folder.
+# __Check Sequence__ reads the selected __Source Block__ at every step,
+  reporting missing or unreadable files and changes in topology. Esc
+  cancels the scan. It leaves the playbar and your settings in place.
+  __Details__ shows examples of affected steps with file paths. Use
+  __Copy Report__ to keep the summary and those examples.
+  If a step lacks the selected block, the viewer reports the gap and
+  range scans skip it. Choose a __Topology Frame__ with that block or
+  enable __Remeshing Mode__ when the mesh changes.
 # __Display tab__: choose the __Color Field__ and __Field Value To Display__
   (a component, magnitude, principal value ...). __Auto Range: All Frames__
-  finds the range over the whole run.
+  finds the range over the whole run. Press Esc during the scan to keep
+  your previous range. Repeating a complete minimum and maximum scan
+  reuses its result if the files and field settings are unchanged.
 # __Smooth Field Across Elements__ averages element values onto the nodes;
   where bodies touch (with body ids exported) each body keeps its own
   values.
@@ -59,6 +69,22 @@ memory, and step/contact diagnostics from `run-manifest.json` when present.
 Turn off __Set Playbar Range on Refresh__ when using multiple Read PVD nodes
 or preserving an existing animation timeline.
 
+== Scrub a large simulation ==
+
+Set the playbar's playback range to the interval you want to study.
+On __Main__, leave __Cache Frames__ on and press __Preload Playback__.
+The reader prepares the steps shown in that range without moving the
+playhead. If several frames show one step, it loads that step once.
+Press Esc to stop early. Steps already loaded remain available. Turn
+off __Follow Running Simulation__ before preloading a finished run.
+
+__Cache Status__ shows how many steps are in memory.
+__Cache Memory Limit__ sets an estimated capacity based on the largest frame seen
+since __Clear Cache__. Houdini keeps at least one frame. Parsed files
+and other nodes also need memory. If the entire range will not fit,
+shorten the playback range. Preloading stops when memory is low or a
+step cannot be read. Use __Check Sequence__ to investigate gaps.
+
 == Principal-direction glyphs and fibers ==
 
 * __Analysis > Show Principal-Direction Glyphs__: draws the 1st, 2nd, and/or
@@ -72,15 +98,23 @@ or preserving an existing animation timeline.
 
 == Multi-Block, Comparison, Clip / Slice, and Gnomon ==
 
+To cut through a small part in a larger assembly, choose the part in
+__Display > Visible Bodies__, then use __Clip / Slice > Center on Visible__.
+This places the plane at the center of the visible result's bounding box
+before clipping. It follows the current deformed or rest view and leaves
+your normal, slice thickness and section mode alone.
+
 * __Multi-Block__: overlays additional PVD blocks (`Surface`, `Contact`,
   `Points`, `Volume`) on top of the primary block with independent field,
   range, and color ramp controls.
 * __Comparison__: colors the active field by its difference, absolute
   difference, or percentage change relative to a chosen __Reference Frame__.
-* __Clip / Slice__: __Clipping Plane__ hides one side of a plane; __Thin
-  Slice__ keeps a symmetric slab centered on __Plane Origin__. Interior
-  element faces are revealed automatically while clipping/slicing; glyphs
-  and fibers remain unclipped.
+* __Clip / Slice__: __Clipping Plane__ hides one side of a plane. __Thin
+  Slice__ keeps a symmetric slab centered on __Plane Origin__. Both reveal
+  interior element faces. With glyphs or fibers enabled, turn on __Limit
+  Glyphs and Fibers__ to hide lines whose model vertices are outside the
+  section. Visible lines keep their full length. If a thin slice contains
+  no sampled vertices, increase the thickness or reduce the stride.
 * __Gnomon__: adds a renderable XYZ world-axis orientation marker.
 
 == Force curves ==

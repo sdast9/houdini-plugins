@@ -12,6 +12,16 @@
             parmtag { "script_callback_language" "python" }
         }
         parm {
+            name    "solver_info"
+            label   "Solver Info"
+            type    button
+            default { "0" }
+            disablewhen "{ polyfem_bin == \"\" }"
+            help    "Run the selected executable with --build_info and compare its SHA-256 with the run manifest in this Working Directory. Only inspect a binary you trust. No simulation starts."
+            parmtag { "script_callback" "hou.phm().solver_info(kwargs)" }
+            parmtag { "script_callback_language" "python" }
+        }
+        parm {
             name    "working_dir"
             label   "Working Directory"
             type    directory
@@ -104,7 +114,6 @@
             name    "open_log"
             label   "Open Log"
             type    button
-            joinnext
             default { "0" }
             help    "Open the latest run's log in your text editor (output/log.txt for Run in Background, output/terminal_log.txt for Run in Terminal)."
             parmtag { "script_callback" "hou.phm().open_log(kwargs)" }
@@ -165,7 +174,6 @@
             name    "expert_mode"
             label   "Show Expert Controls"
             type    toggle
-            joinnext
             default { "0" }
             help    "Show the advanced solver settings: the Augmented Lagrangian, Rayleigh damping, Semi-Implicit contact options, AMGCL and Hypre linear-solver settings, the Strong Wolfe line search, the finite-difference gradient check and Output > Advanced (debug output). Hiding them never changes their values: whatever they are set to is exported either way, and Check Setup lists any that differ from their defaults while they are hidden."
             parmtag { "script_callback_language" "python" }

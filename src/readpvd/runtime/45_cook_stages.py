@@ -3,6 +3,34 @@
 # =============================================================================
 
 
+def _check_display_points(mesh):
+    points = mesh["points"]
+    maximum = np.finfo(np.float32).max
+    if points.max(initial=0) > maximum or points.min(initial=0) < -maximum:
+        raise VtuParseError("Point coordinates exceed Houdini's float32 position range. "
+                            "Recenter or rescale the source geometry.")
+
+
+def _display_block(asset, step, *, topology=False):
+    """Never borrow data or connectivity from a different block."""
+    path = asset.evalParm("PVD_file")
+    block = _source_block_token(asset)
+    try:
+        mesh = load_block(path, step, block, fallback=False)
+        if mesh is not None:
+            _check_display_points(mesh)
+            return mesh
+        paths = _frame_block_paths(path, step)
+        problem = (f"Missing file {paths[block]}." if block in paths else
+                   "Listed blocks: " + (", ".join(paths) or "none") + ".")
+    except (OSError, ET.ParseError, VtuParseError, ValueError) as exc:
+        problem = str(exc)
+    hint = (" Choose a Topology Frame containing this block."
+            if topology and not asset.evalParm("remesh_mode") else "")
+    raise hou.NodeError(f"Source Block {block!r} is unavailable at step {step}. "
+                        f"{problem}{hint} Refresh after writing or use Check Sequence.")
+
+
 def cook_topology(node):
     geo = node.geometry()
     asset = _asset_of(node)
@@ -15,12 +43,10 @@ def cook_topology(node):
     else:
         frame_index = frame_step(asset, asset.evalParm("topo_frame"))
 
-    mesh = load_block(pvd_path, frame_index, _source_block_token(asset))
-    if mesh is None:
-        raise hou.NodeError("No readable mesh block in this frame.")
+    mesh = _display_block(asset, frame_index, topology=True)
 
     points = mesh["points"]
-    geo.createPoints(np.ascontiguousarray(points, dtype=np.float64))
+    _create_mesh_points(geo, points)
     # A point id that survives the body filter and the clip (which renumber
     # points), so the probe follows its vertex (review 2026-11-14, item 4).
     geo.addAttrib(hou.attribType.Point, "readpvd_point", 0,
@@ -85,8 +111,6 @@ def _initial_ordering_key(asset):
     try:
         files = _frame_block_paths(path, 0)
         selected = files.get(block)
-        if not selected or not os.path.isfile(selected):
-            selected = next((f for f in files.values() if os.path.isfile(f)), None)
         return json.dumps((_file_key(selected), block)) if selected else None
     except (OSError, ET.ParseError, VtuParseError, ValueError):
         return None
@@ -152,9 +176,7 @@ def cook_frame(node):
         return
 
     step = entry_index(asset)
-    mesh = load_block(pvd_path, step, _source_block_token(asset))
-    if mesh is None:
-        raise hou.NodeError("No readable mesh block in this frame.")
+    mesh = _display_block(asset, step)
     # What this frame was made from, so Refresh can tell a cached frame whose
     # files were rewritten (a rerun into the same folder) or that showed a
     # step the run had not reached yet (review 2026-11-14, items 1 and 2).
@@ -185,7 +207,7 @@ def cook_frame(node):
         components = 1 if arr.ndim == 1 else arr.shape[1]
         if components not in (1, 2, 3, 9):
             return
-        if components in (2, 3):
+        if components == 2:
             vec = np.zeros((len(arr), 3))
             vec[:, :components] = arr
             arr = vec
@@ -222,10 +244,13 @@ def cook_frame(node):
     family_attrib = geo.findPrimAttrib("source_cell_family")
     index_attrib = geo.findPrimAttrib("source_cell_index")
     if mesh.get("cell_data") and family_attrib is not None and index_attrib is not None:
-        prim_families = np.asarray(geo.primStringAttribValues(
-            "source_cell_family"), dtype=object)
-        prim_indices = np.asarray(geo.primIntAttribValues(
-            "source_cell_index"), dtype=np.int64)
+        # Surface mode can have millions of faces. A uniform element family
+        # needs no per-face Python strings, and the source ids are int32.
+        prim_families = (None if len(mesh["cells"]) == 1 else
+                         np.asarray(geo.primStringAttribValues(
+                             "source_cell_family"), dtype=object))
+        prim_indices = np.frombuffer(geo.primIntAttribValuesAsString(
+            "source_cell_index", int_type=hou.numericData.Int32), dtype=np.int32)
         for raw_name, by_family in mesh["cell_data"].items():
             name = _field_name(raw_name)
             sample = next(iter(by_family.values()), None)
@@ -239,8 +264,10 @@ def cook_frame(node):
             point_count = np.zeros(n_points, dtype=np.float64)
             for family, values in by_family.items():
                 values = np.asarray(values)
-                mask = prim_families == family
-                if np.any(mask):
+                if prim_families is None:
+                    prim_values[:] = values[prim_indices]
+                else:
+                    mask = prim_families == family
                     prim_values[mask] = values[prim_indices[mask]]
                 conn = mesh["cells"].get(family)
                 if conn is None:
@@ -298,11 +325,6 @@ def cook_frame(node):
     # the memory budget during forward scrubbing (cache1 evaluates maxframes
     # while frame_data is dirty for the new frame, so reading needsToCook()
     # there never saw the first frame's size).
-    try:
-        frame_bytes = int(geo.intrinsicValue("memoryusage"))
-        if frame_bytes > 0:
-            _CACHE_FRAME_BYTES[asset.sessionId()] = frame_bytes
-    except (hou.Error, TypeError, ValueError):
-        pass
+    _measure_cache_frame(asset.sessionId(), geo)
 
 

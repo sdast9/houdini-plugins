@@ -138,6 +138,17 @@ for (int i = 0; i < n_line; i++) {
         setprimgroup(0, line_grp[i], prim, 1, "set");
 }
 
+// Quality indices are local to the primary primitives created above.
+int invalid[] = detail(0, "__msh_invalid");
+int uncertain[] = detail(0, "__msh_uncertain");
+int precision[] = detail(0, "__msh_precision");
+foreach (int p; invalid)
+    setprimgroup(0, "msh_invalid_cells", p, 1, "set");
+foreach (int p; uncertain)
+    setprimgroup(0, "msh_uncertain_hexes", p, 1, "set");
+foreach (int p; precision)
+    setprimgroup(0, "msh_precision_loss", p, 1, "set");
+
 if (haspointattrib(0, "__msh_loose")) {
     int n_pts = npoints(0);
     for (int pt = 0; pt < n_pts; pt++) {

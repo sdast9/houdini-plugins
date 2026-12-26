@@ -50,6 +50,8 @@ def _write_tet_msh(path, empty=False):
 
 
 def test_polyfem_batch_2a(root):
+    hou.hda.installFile(os.path.join(BASE, "sop_MSH_Reader.3.0.hdanc"),
+                        force_use_assets=True)
     hou.hda.installFile(
         os.path.join(BASE, "object_stevenabramowitch.dev.PolyFEM.2.0.hdanc"),
         force_use_assets=True,

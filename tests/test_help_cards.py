@@ -16,18 +16,21 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 ASSETS = (
     ("sop_MSH_Reader.3.0.hdanc", hou.sopNodeTypeCategory, "MSH_Reader::3.0",
-     ("msh_physical_tag", "msh_physical_names", "Import Physical Surfaces")),
+     ("msh_physical_tag", "msh_physical_names", "Import Physical Surfaces",
+      "msh_invalid_cells", "msh_precision_loss", "Mesh Report")),
+    ("sop_writeMSH.2.hdanc", hou.sopNodeTypeCategory, "writeMSH::2",
+     ("== Quick start ==", "Check Mesh", "Region Attribute", "msh_physical_tag")),
     ("object_stevenabramowitch.dev.PolyFEM.2.0.hdanc",
      hou.objNodeTypeCategory, "stevenabramowitch::dev::PolyFEM::2.0",
      ("== Quick start ==", "Check Setup", "Open Results",
       "`[0, 9.81, 0]` (in m/s^2), __not__ `[0, -9.81, 0]`",
       "exit status 1", "exit status 3", "killed by a signal",
       "docs/hdas.md", "Time Curve", "Start Frame", "Moving obstacles",
-      "Nodal Forces")),
+      "Nodal Forces", "Solver Info")),
     ("object_readPVD.1.0.hdanc", hou.objNodeTypeCategory, "readPVD::1.0",
      ("== Quick start ==", "Auto Range: All Frames", "h5py",
       "docs/hdas.md", "Time Mapping", "Force Curves", "force_curves.csv",
-      "== Export ==", "Export Spreadsheet", "__rest shape__")),
+      "== Export ==", "Export Spreadsheet", "__rest shape__", "Check Sequence")),
 )
 
 

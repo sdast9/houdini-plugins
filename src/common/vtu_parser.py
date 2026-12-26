@@ -298,7 +298,10 @@ _VTU_CACHE_BYTES = 4 << 30
 
 def _file_key(path):
     stat = os.stat(path)
-    return (os.path.abspath(path), stat.st_mtime_ns, stat.st_size)
+    # A rerun or a sync utility may replace the file and preserve its size
+    # and modification time. Include file identity and metadata change time.
+    return (os.path.abspath(path), stat.st_mtime_ns, stat.st_size,
+            stat.st_dev, stat.st_ino, stat.st_ctime_ns)
 
 
 def clear_caches():
@@ -372,17 +375,20 @@ class _Reader:
     @staticmethod
     def _decode_inline_base64(payload):
         """Decode single-stream or VTK two-stream (header_b64 + data_b64)."""
-        compact = b"".join(payload.split())
-        if not compact:
+        if not payload:
             return b""
-        first_eq = compact.find(b"=")
-        if 0 <= first_eq < len(compact) - 2:
-            split_at = first_eq
-            while split_at < len(compact) and compact[split_at:split_at + 1] == b"=":
+        # binascii skips whitespace. Avoid splitting and joining entire
+        # arrays (hundreds of MB) just to find a padded VTK header.
+        first_eq = payload.find(b"=")
+        if first_eq >= 0:
+            split_at = first_eq + 1
+            while split_at < len(payload) and payload[split_at] in b"= \t\r\n\v\f":
                 split_at += 1
-            return (binascii.a2b_base64(compact[:split_at])
-                    + binascii.a2b_base64(compact[split_at:]))
-        return binascii.a2b_base64(compact)
+            if split_at < len(payload):
+                buf = memoryview(payload)
+                return (binascii.a2b_base64(buf[:split_at])
+                        + binascii.a2b_base64(buf[split_at:]))
+        return binascii.a2b_base64(payload)
 
     def _decode_appended_base64(self, buf):
         """Decode one array from <AppendedData encoding='base64'>."""
@@ -425,7 +431,7 @@ class _Reader:
             n = int(np.frombuffer(raw, self.header_dtype, count=1)[0])
             if len(raw) < hsize + n:
                 raise VtuParseError("Truncated VTK binary payload")
-            return raw[hsize:hsize + n]
+            return memoryview(raw)[hsize:hsize + n]
         hdr = np.frombuffer(raw, self.header_dtype, count=3)
         nblocks = int(hdr[0])
         sizes = np.frombuffer(
@@ -503,11 +509,25 @@ def _mesh_from_arrays(points, connectivity, offsets, types, point_data,
                       raw_cell_data, offsets_include_zero=False):
     """Build the common readPVD mesh contract from VTK cell arrays."""
     points = np.asarray(points, dtype=np.float64)
-    if points.ndim == 1:
+    if points.ndim == 1 and points.size % 3 == 0:
         points = points.reshape(-1, 3)
+    if points.ndim != 2 or points.shape[1] != 3:
+        raise VtuParseError("VTK Points must contain XYZ tuples")
+    if not np.isfinite(points).all():
+        raise VtuParseError("VTK Points contain non-finite coordinates")
     connectivity = np.asarray(connectivity, dtype=np.int64).ravel()
     offsets = np.asarray(offsets, dtype=np.int64).ravel()
     types = np.asarray(types, dtype=np.int64).ravel()
+    # Some PolyFEM averages intentionally omit obstacle vertices. An
+    # overlong array, in contrast, would be silently truncated on upload.
+    for name, field in point_data.items():
+        if np.ndim(field) not in (1, 2) or len(field) > len(points):
+            raise VtuParseError(f"Invalid VTK PointData length or shape for {name!r} "
+                                f"({len(points)} points)")
+    for name, field in raw_cell_data.items():
+        if np.ndim(field) not in (1, 2) or len(field) != len(types):
+            raise VtuParseError(f"Invalid VTK CellData length or shape for {name!r} "
+                                f"({len(types)} cells)")
     if offsets_include_zero:
         if len(offsets) != len(types) + 1 or (len(offsets) and offsets[0] != 0):
             raise VtuParseError(
@@ -544,11 +564,19 @@ def _mesh_from_arrays(points, connectivity, offsets, types, point_data,
             n_nodes = int(n_nodes)
             if n_nodes < n_corners:
                 raise VtuParseError(f"VTK cell type {ctype} has too few connectivity ids")
+            if ctype in (1, 3, 5, 9, 10, 12) and n_nodes != n_corners:
+                raise VtuParseError(f"Linear VTK cell type {ctype} requires {n_corners} "
+                                    f"connectivity ids, got {n_nodes}")
             mask = type_mask & (sizes == n_nodes)
             source_indices = np.flatnonzero(mask)
-            c_starts = starts[mask]
-            conn = connectivity[
-                c_starts[:, None] + np.arange(n_nodes)[None, :]]
+            if len(source_indices) == len(types):
+                # Uniform cells are already consecutive. Keep this copy
+                # independent of the raw connectivity exposed to exporters.
+                conn = connectivity.reshape(-1, n_nodes).copy()
+            else:
+                c_starts = starts[mask]
+                conn = connectivity[
+                    c_starts[:, None] + np.arange(n_nodes)[None, :]]
             if family == "tet":
                 subdiv = (TET10_SUBDIV if n_nodes == 10 else
                           TET20_SUBDIV if n_nodes == 20 else
@@ -742,7 +770,7 @@ def read_hdf(path):
                         connectivity, offsets, n_points, n_cells, n_conn)
             return _mesh_from_arrays(points, connectivity, offsets, types,
                                      point_data, cell_data, offsets_include_zero=True)
-    except OSError as error:
+    except (OSError, TypeError, AttributeError, OverflowError) as error:
         raise VtuParseError(f"Could not read VTK-HDF file {path}: {error}") \
             from error
 
@@ -1032,13 +1060,25 @@ def read_pvd(path):
     cached = _PVD_CACHE.get(key)
     if cached is not None:
         return cached
+    path = key[0]
     tree = ET.parse(path)
     base = os.path.dirname(path)
     out = []
     for ds in tree.getroot().iter():
-        if ds.tag.endswith("DataSet") and ds.get("file"):
-            out.append((float(ds.get("timestep", len(out))),
-                        os.path.join(base, ds.get("file"))))
+        if _localname(ds.tag) != "DataSet":
+            continue
+        file = ds.get("file")
+        if not file or not file.strip():
+            raise VtuParseError(f"PVD entry {len(out)} has no file in {path}")
+        raw = ds.get("timestep", len(out))
+        try:
+            timestamp = float(raw)
+        except ValueError:
+            timestamp = np.nan
+        if not np.isfinite(timestamp):
+            raise VtuParseError(f"Invalid timestep {raw!r} at PVD entry {len(out)} "
+                                f"({file}). Check the collection or refresh after writing.")
+        out.append((timestamp, os.path.join(base, file)))
     out.sort(key=lambda t: t[0])
     if len(_PVD_CACHE) > 32:
         _PVD_CACHE.clear()

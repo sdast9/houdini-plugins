@@ -5,4 +5,6 @@ TYPE_NAME = "MSH_Reader::3.0"
 PARTS = [
     ("msh_parser", ("common", "msh_parser.py")),
     ("cook", ("msh_reader", "PythonModule.py")),
+    ("hex_quality", ("common", "hex_quality.py")),
+    ("mesh_points", ("common", "mesh_points.py")),
 ]

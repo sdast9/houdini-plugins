@@ -415,9 +415,18 @@ def check_duplicate(root):
                                  sort_keys=True)
              for m in data["materials"]}
     for vol in (1, 2, 3):
-        # per-element fiber fields are named after their geometry (FIB_<geo>_)
-        assert by_id[1000 + vol].replace('"FIB_1_', '"FIB_2_') == \
+        # Both materials address the same solver-wide fiber field.
+        assert by_id[1000 + vol] == \
             by_id[2000 + vol], (by_id[1000 + vol], by_id[2000 + vol])
+    directions = [m["fiber_direction"] for m in json.loads(by_id[1001])["models"]
+                  if "fiber_direction" in m]
+    assert len({d["field"] for d in directions}) == 2
+    for direction in directions:
+        rows = module.read_cell_vectors_legacy_vtk(
+            os.path.join(work, "input", direction["path"]), direction["field"])
+        assert len(rows) == 2 * len(geo1)
+        np.testing.assert_array_equal(rows[:len(geo1)], rows[len(geo1):])
+        assert np.any(rows[:len(geo1)])
     assert original
     print("PASS: Duplicate Geometry copies every setting: composite fiber "
           "families, sidesets, initial conditions, transform and element "

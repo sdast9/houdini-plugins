@@ -27,7 +27,8 @@ then expands material visibility macros and injects material display callbacks.
 
 - [`msh_reader/PythonModule.py`](msh_reader/PythonModule.py) handles SOP cooking,
   reload, and geometry output. [`common/msh_parser.py`](common/msh_parser.py)
-  parses Gmsh files for both MSH Reader and Read PVD.
+  parses Gmsh files for both MSH Reader and Read PVD. Both use
+  [bulk point creation](common/mesh_points.py) for large meshes.
 - [`msh_reader/build.py`](msh_reader/build.py) defines the parameters and SOP
   network. [`msh_reader/vex/`](msh_reader/vex/) builds primitives and stamps
   element attributes.
@@ -41,7 +42,7 @@ then expands material visibility macros and injects material display callbacks.
 | `30_sidesets`, `35_timeline`, `40_time_curves` | Selections, simulation time, load curves, merging boundary conditions, sideset and volume export |
 | `45_materials`, `50_fibers` | Material models, element order, per-element data, fiber display and export |
 | `55_json_obstacles_geo`, `60_json_materials_bcs`, `65_json_solver` | Geometry and obstacle motion, materials and boundary conditions, solver and output settings |
-| `70_write_scene`, `75_check_setup_geo`, `76_check_setup_solver`, `80_runner` | Input and scene records, preflight checks, launching, monitoring, stopping, and opening results |
+| `70_write_scene`, `75_check_setup_geo`, `76_check_setup_solver`, `80_runner`, `81_solver_info` | Input and scene records, preflight checks, run management, results, and on-demand executable comparison |
 | `85_import_core`, `90_import_materials`, `95_import_legacy`, `96_import_apply` | Reconstructing sidesets and materials, restoring settings, import coverage (`_IMPORT_KEYS`), and applying imported scenes |
 
 The [DialogScript fragments](polyfem/sections/dialog/) group Geometry controls
@@ -54,8 +55,8 @@ hooks live beside the builder, and the viewport picker lives in
 
 - [`readpvd/runtime/`](readpvd/runtime/) starts with HDF5 support, field and
   fiber discovery, timeline metadata, menus, probes, reference scans, and
-  viewport overlays (`00`–`40`). Cook stages, callbacks, and live following
-  are in `45`–`56`. Force curves and mesh, field, region, and data exports
+  viewport overlays (`00`–`40`). Cook stages, callbacks, live following
+  and playback preloading are in `45`–`57`. Force curves and mesh, field, region, and data exports
   are in `60`–`85`.
 - [`readpvd/parms/`](readpvd/parms/) defines templates for sources, display,
   overlays, inspection, analysis, force curves, and export.
@@ -71,7 +72,13 @@ Python SOP definition for `writeMSH::2`. The builder uses Houdini's
 `hotl` to package those sections with the runtime generated from
 `write_msh`'s [runtime manifest](write_msh/runtime_manifest.py). PolyFEM's
 direct volume SOP import and `writeMSH` both embed
-[`common/sop_msh_writer.py`](common/sop_msh_writer.py). Run
+[`common/sop_msh_writer.py`](common/sop_msh_writer.py). Preview and export
+share validation. A homogeneous solid with at least 256 primitives can
+transfer point numbers to vertices on a private copy with Attribute Promote.
+Small or mixed meshes and attribute name collisions use the primitive walk.
+The four manifests include [`common/hex_quality.py`](common/hex_quality.py)
+for consistent trilinear hexahedron checks in reading, staging and export.
+Run
 `hython src/write_msh/build.py` to rebuild its project library on its own.
 
 [`common/`](common/) contains build helpers plus the shared Gmsh and VTU

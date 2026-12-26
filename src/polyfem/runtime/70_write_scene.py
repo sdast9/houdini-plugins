@@ -16,19 +16,32 @@ def _resume_checkpoint(parent):
     return os.path.abspath(os.path.expandvars(os.path.expanduser(value))) if value else ""
 
 
+def _write_scene_json(path, value, indent=None):
+    """Preserve the previous file if encoding, writing or replacement fails."""
+    directory = os.path.dirname(os.path.abspath(path))
+    try:
+        with tempfile.TemporaryDirectory(dir=directory, prefix=".polyfem_json_") as stage:
+            candidate = os.path.join(stage, os.path.basename(path))
+            with open(candidate, "w", encoding="utf-8") as handle:
+                json.dump(value, handle, indent=indent, allow_nan=False)
+            if os.path.isfile(path) and not os.path.islink(path):
+                os.chmod(candidate, os.stat(path).st_mode & 0o777)
+            os.replace(candidate, path)
+    except (OSError, TypeError, ValueError, RecursionError) as error:
+        raise hou.NodeError(f"Could not write {path}. {error}") from error
+
+
 def build_params(parent, cache=None):
     working_dir = parent.evalParm("working_dir")
     if not working_dir.strip():
         raise hou.NodeError("Choose a Working Directory first.")
+    input_dir = os.path.join(working_dir, "input")
     try:
-        os.makedirs(working_dir, exist_ok=True)
+        os.makedirs(input_dir, exist_ok=True)
+        os.makedirs(os.path.join(working_dir, "output"), exist_ok=True)
     except OSError as exc:
         raise hou.NodeError(
             f"Could not create the working directory {working_dir}: {exc}")
-    input_dir = os.path.join(working_dir, "input")
-    os.makedirs(input_dir, exist_ok=True)
-    os.makedirs(os.path.join(working_dir, "output"), exist_ok=True)
-
     checkpoint = _resume_checkpoint(parent)
     if checkpoint:
         if not os.path.isfile(checkpoint):
@@ -36,8 +49,7 @@ def build_params(parent, cache=None):
         params_path = os.path.join(input_dir, "params.json")
         data = {"input": {"checkpoint": {
             "path": checkpoint, "reorder": bool(parent.evalParm("resume_reorder"))}}}
-        with open(params_path, "w") as handle:
-            json.dump(data, handle, indent=4)
+        _write_scene_json(params_path, data, indent=4)
         report = parent.parm("export_report")
         if report is not None:
             report.set(CHECKPOINT_RESUME_NOTE)
@@ -71,8 +83,7 @@ def build_params(parent, cache=None):
     _guard_forward_json(data)
 
     params_path = os.path.join(input_dir, "params.json")
-    with open(params_path, "w") as f:
-        json.dump(data, f, indent=4)
+    _write_scene_json(params_path, data, indent=4)
     if sideset_override:
         path = os.path.join(input_dir, SIDESET_RECORD_FILE)
         if os.path.isfile(path):
@@ -214,10 +225,7 @@ def write_sideset_record(input_dir, data, plans):
                     for sid, owners in sorted(plan["combinations"].items())}}
             for geo, plan in sorted(plans.items())}}
     path = os.path.join(input_dir, SIDESET_RECORD_FILE)
-    temporary = path + ".tmp"
-    with open(temporary, "w") as handle:
-        json.dump(record, handle, indent=2)
-    os.replace(temporary, path)
+    _write_scene_json(path, record, indent=2)
 
 
 # Written next to params.json: what Read PVD and Import need beyond it -- the
@@ -306,10 +314,7 @@ def write_scene_record(parent, input_dir, data, plans, motions, cache=None):
                 "faces": index.tolist()})
     record["materials"] = _material_ui_records(parent, input_dir, data)
     path = os.path.join(input_dir, SCENE_RECORD_FILE)
-    temporary = path + ".tmp"
-    with open(temporary, "w") as handle:
-        json.dump(record, handle)
-    os.replace(temporary, path)
+    _write_scene_json(path, record)
     return record
 
 
@@ -717,6 +722,10 @@ def _prepare_inputs(parent, purpose):
         return None
     try:
         return build_params(parent, cache=cache)
+    except OSError as e:
+        _message(f"Could not prepare the simulation files. {e}",
+                 severity=hou.severityType.Error)
+        return None
     except hou.NodeError as e:
         _message(str(e))
         return None
