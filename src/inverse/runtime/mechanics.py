@@ -188,6 +188,10 @@ class IBParameters:
             if key == "load":
                 units = {c.kind for c in study.cases if c.name+".load" in paths}
                 ib_require(len(units) == 1, "Tied loads must represent the same physical quantity.")
+                for case in study.cases:
+                    if case.name+".load" in paths and case.probe:
+                        case.probe.check_depth(lo)
+                        case.probe.check_depth(hi)
             scale = row.get("scale", "auto")
             ib_require(scale in ("auto", "linear", "log"), f"Unknown variable scale for {name}.")
             log = (lo > 0 and key not in ("nu", "angle", "elevation", "kappa", "alpha", "load")
@@ -294,17 +298,20 @@ class IBCase:
         ib_require(self.kind != "fixed", "Use a load or motion as the primary experiment. Add fixed supports separately.")
         self.region = raw["region"].lower().strip()
         self.follow = False
+        self.probe = None
         for row in [raw] + [dict(kind="fixed", region=r) for r in raw.get("support", "xmin").split(",")
                             if r.strip()] + list(raw.get("extra", [])):
             kind = row["kind"].strip().lower()
-            ib_require(kind in ("fixed", "force", "pressure", "traction", "displacement", "tracked", "nodal"),
+            ib_require(kind in ("fixed", "force", "pressure", "traction", "displacement", "tracked", "nodal", "indentation"),
                        f"Unknown loading condition {kind}.")
             label = row["region"].strip().lower()
             ix = mesh.select(label, True)
             tag = len(self.parts)+1
-            ib_require(not np.any(self.sides[ix]),
-                       f"{self.name} has overlapping boundary faces at {label}. Split them into disjoint sets.")
-            self.sides[ix] = tag
+            # A probe target sets a centerline. It applies no boundary condition to those facets.
+            if kind != "indentation":
+                ib_require(not np.any(self.sides[ix]),
+                           f"{self.name} has overlapping boundary faces at {label}. Split them into disjoint sets.")
+                self.sides[ix] = tag
             ids = np.unique(mesh.facets[ix])
             val = ib_number(row.get("value", 0.), self.name+" load")
             if kind in ("tracked", "nodal"):
@@ -315,7 +322,12 @@ class IBCase:
                 ib_require(val == 0, "Fixed supports have zero travel. Use a displacement for other values.")
             direction = np.zeros(3)
             field = None
-            if kind in ("tracked", "nodal"):
+            if kind == "indentation":
+                ib_require(not self.parts, "Choose spherical indentation as the primary experiment.")
+                self.probe = IBIndenter(row, mesh, ix, units)
+                self.probe.check_depth(val)
+                direction = -self.probe.axis
+            elif kind in ("tracked", "nodal"):
                 field, supplied = ib_boundary_field(row, ids, mesh, units)
                 if kind == "tracked":
                     ib_require(not any(p["kind"]=="tracked" and np.intersect1d(ids,p["nodes"]).size
@@ -346,6 +358,12 @@ class IBCase:
             self.parts.append(dict(kind=kind, region=label, ix=ix, nodes=ids, direction=direction,
                                    value=val, dims=dims, field=field, tag=tag, area=float(mesh.area[ix].sum())))
         self.amplitude = self.parts[0]["value"]
+        if self.probe:
+            element, weights = mesh.locate([self.probe.target])[0][0]
+            incident = mesh.c[element][weights > 1.e-7]
+            normal = abs(self.probe.axis) > 1.e-9
+            ib_require(not self.controlled[incident][:, normal].all(),
+                       "The tissue at the touch point is constrained along the probe axis. Choose a free patch.")
         self._rigid_motion()
 
     def _rigid_motion(self):
@@ -375,6 +393,9 @@ class IBCase:
         for i, part in enumerate(self.parts):
             k = part["kind"]
             val = physical.get(self.name+".load", self.amplitude) if i == 0 else part["value"]
+            if k == "indentation":
+                vals.append(self.probe.motion(val))
+                continue
             if k == "tracked":
                 value = val*part["field"]
                 for point, v in zip(part["nodes"], value):
@@ -418,7 +439,7 @@ class IBCase:
             np.savetxt(directory/"controlled_nodes.txt", [(i, n) for n, i in tags.items()], fmt="%d")
         return blocks, vals
 
-    def reactions(self, u, elastic, vals, tolerance, pressure=None, stress_scale=0.):
+    def reactions(self, u, elastic, vals, tolerance, pressure=None, stress_scale=0., contact=None):
         """Recover grip-on-specimen force. Include distributed loads even at constrained nodes."""
         mesh = self.mesh
         free = ~self.controlled
@@ -426,6 +447,12 @@ class IBCase:
         follower = np.zeros_like(mesh.x) if self.follow else None
         work_scale = 0.
         for part, v in zip(self.parts, vals):
+            if part["kind"] == "indentation":
+                if contact is None:
+                    raise IBSolveError("Missing nodal contact forces on the specimen.")
+                applied += contact
+                work_scale += float(np.linalg.norm(contact, axis=1).sum())
+                continue
             if part["kind"] in ("fixed", "displacement", "tracked"):
                 ids, axes = part["nodes"], part["dims"]
                 if not np.allclose(u[ids][:, axes], v[...,axes], atol=1e-8*mesh.span.max(), rtol=1e-7):
@@ -453,7 +480,8 @@ class IBCase:
         net = internal + applied
         # A zero load and exactly zero displacement give zero analytic stress for every supported law.
         # Discard only roundoff in that state. A corrupt force field must still fail, even at rest.
-        if not np.any(u) and not any(np.any(v) for v in vals):
+        if (not np.any(u) and not np.any(applied)
+                and not any(np.any(v) for v, p in zip(vals, self.parts) if p["kind"] != "indentation")):
             scale = stress_scale * mesh.span.max()**(mesh.d-1) * mesh.thickness
             residual = float(np.linalg.norm(internal))
             if not np.isfinite(residual) or residual > 256.*np.finfo(float).eps*scale:
@@ -462,6 +490,10 @@ class IBCase:
         scale = max(work_scale, float(np.linalg.norm(net*self.controlled, axis=1).sum()),
                     float(np.linalg.norm(internal)), np.finfo(float).tiny)
         balance = max(float(np.linalg.norm(net[free])), float(np.linalg.norm(internal.sum(axis=0))))/scale
+        if self.probe:
+            # Check the actual support resultant against contact and all other external loads.
+            imbalance = applied.sum(axis=0) - (net*self.controlled).sum(axis=0)
+            balance = max(balance, float(np.linalg.norm(imbalance))/scale)
         if not np.isfinite(balance) or balance > tolerance:
             raise IBSolveError(f"{self.name} failed independent force balance ({balance:.3g} relative, "
                                f"limit {tolerance:g}). Inspect the mesh, load and solver log.")

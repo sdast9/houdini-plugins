@@ -94,7 +94,7 @@ def ib_map_columns(kwargs):
         dialog = ib_window(node,group+index,"Map Columns",880,570)
         ib_label(dialog,("Measurement " if group=="data" else "Experiment ")+index+"   /   "+name,"heading")
         ib_label(dialog, "Choose the meaning of each source column or skip it explicitly. "
-                 +("Use value for the selected quantity. Use ux, uy and uz for displacement, fx for force or exx for strain. "
+                 +("Use value for the selected quantity. Use ux for displacement, fx for grip force, probe_force for axial indentation or exx for strain. "
                    "You can type a component uncertainty such as sigma_ux." if group=="data" else
                    "Include case and value. For tracked boundary motion and nodal forces, value scales the readings."))
         table = W.QTableWidget(len(header),2+len(rows))

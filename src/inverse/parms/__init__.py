@@ -63,6 +63,7 @@ _KEYS = (("E", "Young’s Modulus · E"), ("nu", "Poisson Ratio · ν"), ("angle
          ("alpha", "Ogden Exponent · α"), ("mu", "Ogden · μ"), ("D", "Ogden · D"),
          ("load", "Experiment Load or Travel"))
 _OBS = (("displacement", "Displacement"), ("force", "Grip Force · Applied to Specimen"),
+        ("probe_force", "Indenter Force · On the Probe"),
         ("pressure", "Measured Pressure · Unknown Load"), ("contact_pressure", "Mean Compressive Grip Pressure"),
         ("nominal_stress", "Nominal Grip Stress"), ("moment", "Grip Moment"), ("position", "Current Position"),
         ("green", "Green–Lagrange Strain"), ("small", "Infinitesimal Strain"), ("log", "Logarithmic Strain"),
@@ -86,6 +87,7 @@ def main_tab():
     t = _tab("main_tab", "Main")
     _add(t, menu("example", "Example", (
         ("grip", "Start Here · Fit a Stiffness"), ("tube", "Pressurized Wall · Angle and Stiffness"),
+        ("indentation", "Spherical Indentation · Force and Image Strain"),
         ("mixed", "Force + Images + Strain · Mesh Study"),
         ("tracking", "3D Tracking · Crossing Fibers"), ("inclined", "3D Tracking · Inclined Fibers"),
         ("camera", "2D Tracking on a 3D Solid"),
@@ -125,11 +127,14 @@ def main_tab():
 def mesh_tab():
     t = _tab("mesh_tab", "Mesh")
     _add(t, menu("mesh_source", "Rest Geometry", (("cube", "Cube · 3D"), ("tube", "Hollow Tube · 3D"),
-                ("square", "Square · 2D"), ("msh", "Gmsh File"), ("sop", "Houdini SOP")),
+                ("square", "Square · 2D"), ("pad", "Tissue Pad · 3D"), ("msh", "Gmsh File"), ("sop", "Houdini SOP")),
                 "Use unloaded material coordinates. Registered tracking may be 2D even when the solid is 3D."))
-    demo = only("mesh_source", "cube", "square")
-    _add(t, integer("divisions", "Divisions", 2, 1, 24, "Cells along each side before splitting into simplices."), demo)
+    demo = only("mesh_source", "cube", "square", "pad")
+    _add(t, integer("divisions", "Divisions", 2, 1, 24, "Cells along each side. The graded tissue pad uses an even count from 4 to 48 and half as many through its thickness."), demo)
     _add(t, _number("size", "Side Length", 1., "Side length in model units.", .01, 50), demo)
+    _add(t, _info("pad_note", "Tissue Pad", "Half as thick as it is wide. Use even divisions, starting at 4.\n"
+                 "Press on zmax and support zmin.", "2-3", "Cells concentrate around the top center. "
+                 "Increase divisions and compare responses before interpreting a fit."), only("mesh_source","pad"))
     tube = only("mesh_source", "tube")
     for key, label, val in (("inner", "Inner Radius", 4.), ("outer", "Outer Radius", 5.), ("length", "Length", 12.)):
         _add(t, _number("tube_"+key, label, val, "Rest dimensions in the selected length unit.", .01, 50.), tube)
@@ -222,14 +227,15 @@ def region(name, label, default):
 def _condition_controls(m, prefix):
     extra = prefix == "extra"
     kind = prefix+"_kind#"
-    choices = _CONTROLS+(("fixed","Fixed Support"),) if extra else _CONTROLS
+    choices = _CONTROLS+(("fixed","Fixed Support"),) if extra else _CONTROLS+(("indentation","Spherical Indentation"),)
     hide = "{ "+kind+" == fixed }" if extra else ""
     _add(m, menu(kind, "Known Input" if not extra else "Condition", choices,
                  "Pressure is positive into the solid. Force is a total spread over the reference surface. "
                  "A load can also be fitted as a bounded nuisance variable."))
     _add(m, region(prefix+"_region#", "Driven Region", "xmax"))
     _add(m, _number(prefix+"_value#", "Magnitude", 0. if extra else 5.,
-                    "Signed value. Positive pressure compresses the solid. For a load series the value column takes precedence.",
+                    "Positive pressure or indentation compresses the solid. For a sphere enter depth below geometric "
+                    "touch. In a series the value column takes precedence.",
                     -20, 20), hide+" { "+kind+" == tracked } { "+kind+" == nodal }")
     _add(m, path(prefix+"_nodes#", "Nodal Readings",
                  "CSV with zero-based point, optional case and unit, plus ux,uy,uz for tracked motion or "
@@ -251,7 +257,7 @@ def _condition_controls(m, prefix):
 def cases_tab():
     t = _tab("cases_tab", "Experiments")
     _add(t, _info("case_note", "Independent Cases", "Each load starts from the same rest shape.\n"
-          "To predict force, prescribe grip travel.", "2-4",
+          "For force, prescribe grip travel or probe depth.", "2-4",
           "Static snapshots cannot represent loading history or viscoelastic hysteresis."))
     a = multi("experiments", "Load Cases", "case", "Independent static experiments on the same specimen.")
     _add(a, _text("case_name#", "Case Name", "pull", "A unique name shared with Data. For series the CSV supplies the names."))
@@ -266,6 +272,37 @@ def cases_tab():
     _add(a, _text("case_support#", "Fixed Regions", "xmin", "Comma-separated fully fixed sets. May be empty if "
                   "other conditions prevent rigid motion. "+_REGION))
     _condition_controls(a, "case")
+    show = only("case_kind#", "indentation")
+    _add(a, _info("case_probe_note#", "Depth", "Magnitude is depth from first geometric touch.\n"
+                  "Use at least two Load Increments on Solver.", "2-3",
+                  "Travel equals clearance plus depth. Zero depth puts the rigid tip on the unloaded surface. "
+                  "The frictionless barrier acts slightly before touch. Probe geometry uses model lengths."), show)
+    _add(a, menu("case_placement#", "Probe Location", (("center", "Center of Flat Patch"),
+                 ("target", "Point on Flat Patch"), ("axis", "Point and Outward Axis")),
+                 "For a planar surface the area centroid or a supplied target sets the tip. "
+                 "For an exposed curved surface provide a point and a supporting outward normal."), show)
+    _add(a, _number("case_target#", "Touch Point", (5.,5.,5.), "Point on the driven region in unloaded model coordinates.",
+                    -10.,10.), show+" { case_placement# == center }")
+    _add(a, _number("case_axis#", "Outward Axis", (0.,0.,1.), "Points out of the specimen toward the probe. "
+                    "The probe travels in the opposite direction.", -1.,1.), show+" { case_placement# != axis }")
+    _add(a, _number("case_radius#", "Probe Radius", 6., "Radius in model length units. Keep depth below the radius.",
+                    .01,20.), show)
+    _add(a, _number("case_clearance#", "Initial Clearance", .08, "Initial distance from tip to unloaded surface, "
+                    "in model lengths. Must be at least the contact distance.", 0.,1.), show)
+    _add(a, menu("case_formulation#", "Contact Formulation", (("classic","Classic IPC"),
+                 ("convergent","Area-Weighted IPC · Improved Max")),
+                 "Classic uses unweighted squared-distance barriers. Area-weighted IPC also enables the physical "
+                 "barrier and improved max operator. Verify the solver build and compare resolutions."), show)
+    _add(a, _number("case_dhat#", "Contact Distance", .04, "IPC barrier activation distance in model lengths. "
+                    "Use a distance small compared with the indentation and nearby surface features. Check sensitivity.",
+                    0.,.2), show)
+    _add(a, integer("case_segments#", "Probe Resolution", 16, 3, 48,
+                    "Segments per quarter circle. The rigid surface contains 8 times the square of this number of "
+                    "triangles. Double it to check sensitivity."), show)
+    _add(a, _number("case_barrier_mpa#", "Barrier Scale (MPa)", 6.4,
+                    "Numerical parameter in MPa. Classical IPC stiffness equals this stress in model units divided "
+                    "by the contact distance. Area-weighted IPC uses the converted stress directly. "
+                    "Fixed during fitting. Check sensitivity separately.", .01,100.), show)
     _add(a, _number("case_weight#", "Case Weight", 1., "Positive multiplier on this case's contribution.", .01, 10))
     _add(t, a)
     b = multi("conditions", "Additional Conditions", "extra", "Prescribe more disjoint grips, loads or supports.", 0)
@@ -308,6 +345,12 @@ def data_tab():
     _add(m, menu("data_kind#", "Measured Quantity", _OBS,
                  "Named columns like ux and fx specify their own quantity. For exx or ett select a strain convention here. "
                  "Image-plane strains use the projected 2×2 deformation gradient."))
+    _add(m, menu("data_probe_component#", "Load Cell Axis", (("axial","Axial · Compression Positive"),
+                 ("x","World X"), ("y","World Y"), ("z","World Z"), ("u","Frame U"),
+                 ("v","Frame V"), ("w","Frame W"), ("norm","Resultant Magnitude")),
+                 "Force of the tissue on the moving indenter. Axial means projection on the outward axis. "
+                 "In wide tables probe_force is axial and probe_fx, probe_fy and probe_fz are signed world components."),
+         only("data_kind#", "probe_force"))
     _add(m, menu("data_component#", "Component", _AXES, "XYZ are model axes. UVW use the chosen frame. "
                  "R and T are radial and circumferential about the frame's W axis. Scalar totals ignore this menu."),
          only("data_kind#", "force", "moment", "position", "displacement", "nominal_stress", "small", "green",
@@ -318,12 +361,13 @@ def data_tab():
          only("data_kind#", "small", "green", "log", "almansi", "image_green", "image_small", "image_log", "image_almansi"))
     _add(m, menu("data_scope#", "Sampling", (("auto","Automatic"),("point","Point or Landmarks"),
           ("surface","Surface Region"),("volume","Solid Region")),
-          "Automatic uses coordinates for points, plane and tag names for faces, and box or body names for cells."))
+          "Automatic uses coordinates for points, plane and tag names for faces, and box or body names for cells."),
+         "{ data_kind# == probe_force }")
     _add(m, region("data_region#", "Measured Region", "xmax"),
-         "{ data_scope# == point } { data_source# == sop } { data_kind# == distance } { data_kind# == extension } { data_kind# == gauge }")
+         "{ data_kind# == probe_force } { data_scope# == point } { data_source# == sop } { data_kind# == distance } { data_kind# == extension } { data_kind# == gauge }")
     _add(m, _text("data_frame#", "Frame", "world", "Use world or the name of a frame on Registration."))
     _add(m, _number("data_pos#", "Rest Position", (1.,.5,.5), "First registered location in model length units.", -10,10),
-         "{ data_source# != single } { data_scope# != point data_kind# != distance data_kind# != extension data_kind# != gauge }")
+         "{ data_kind# == probe_force } { data_source# != single } { data_scope# != point data_kind# != distance data_kind# != extension data_kind# != gauge }")
     _add(m, _number("data_end#", "Second Position", (0.,.5,.5), "Second landmark in model lengths.", -10,10),
          "{ data_source# != single } "+only("data_kind#","distance","extension","gauge"))
     _add(m, _number("data_value#", "Observed Value", .05, "Measured response in the channel unit.", -5,5),
@@ -389,6 +433,9 @@ def fit_tab():
                  "The second counts every scalar, so a dense camera field can dominate a single force."))
     _add(t, integer("starts", "Starting Points", 1, 1, 20, "User's guess plus deterministic Latin hypercube starts."))
     _add(t, integer("iterations", "Iterations per Start", 16, 1, 100, "Each iteration can require several forward simulations."))
+    _add(t, hou.ToggleParmTemplate("angle_check", "Check Complementary Angle", default_value=False,
+          help="For one paired fiber material, predict each response again at 90° minus the frozen angle. "
+          "Compare the change to the measurement uncertainty. No refitting or selection is performed."))
     _add(t, menu("refine", "Mesh Check", (("off","Off"), ("split","Subdivide Elements · Preserve Shape"),
           ("tube","Rebuild Tube · Double Resolution")), "Replay frozen parameters on a denser mesh. "
           "Compare every channel to its uncertainty. Rebuilding a tube also improves the curved boundary."))
@@ -398,10 +445,15 @@ def fit_tab():
 def advanced_tab():
     t = _tab("advanced_tab", "Solver")
     _add(t, integer("limit", "Search Solve Budget", 600, 1, 3000, "Maximum solver calls for search, sensitivities, profiling and noise refits. "
-                    "Final replays can add up to three solves per case."))
+                    "Post-fit checks add up to four general and four contact replays per case."))
     _add(t, integer("load_steps", "Load Increments", 1, 1, 16, "One applies each load directly. Try 4 for a difficult "
                     "nonlinear equilibrium. Each case ramps all forces, pressures and motions together from rest. "
                     "Checks every increment and compares the final state with the data. Increases time and disk use."))
+    _add(t, menu("probe_check", "Probe Sensitivity", (("off", "Off"), ("all", "All Four Checks"),
+                 ("resolution", "Double Probe Resolution"), ("distance", "Halve Contact Distance"),
+                 ("stiffness", "Double Barrier Scale"), ("increments", "Double Load Increments")),
+                 "Repeat each indentation at frozen parameters. Vary one setting at a time and compare responses "
+                 "against their measurement uncertainties. The tissue mesh stays fixed." ))
     _add(t, _number("timeout", "Seconds per Solve", 180., "Time limit for one solver call, including all increments.", 1,3600))
     _add(t, integer("threads", "Threads per Solve", 1, 1, 16, "Single-threaded evaluation is the reproducible default."))
     _add(t, _number("fd", "Difference Step", .0005, "Fraction of the normalized bound interval. Check sensitivity to solver noise.", .00001,.01))
@@ -431,11 +483,15 @@ def result_tab():
     experiment.setScriptCallbackLanguage(hou.scriptLanguage.Python)
     _add(t, experiment)
     _add(t, menu("color_mode", "Field", (("displacement","Displacement Magnitude"), ("reaction","Grip Force Magnitude"),
+          ("contact","Tissue Contact Force · Nodal"),
           ("strain","Maximum Principal Green Strain"), ("hoop","Circumferential Green Strain · Z Axis"),
           ("jacobian","Local Volume Ratio · J"), ("regions","Material Region"), ("E","Young’s Modulus"),
           ("angle","Fiber Angle"), ("elevation","Fiber Elevation"), ("k1","Fiber Stiffness"), ("residual","Measurement Error / σ")),
           "Measurement error uses markers for spatial observations. Region averages remain in the report."))
     _add(t, _number("deformation", "Displacement Scale", 1., "Zero displays the reference geometry. One displays the actual solution.", 0.,5.))
+    _add(t, hou.ToggleParmTemplate("show_probe", "Show Indenter", default_value=True,
+          help="Display the faceted rigid tool and loading axis on indentation cases. "
+          "Use a displacement scale of one to inspect physical separation."))
     _add(t, hou.ToggleParmTemplate("show_fibers", "Show Fiber Families", default_value=False,
           help="Draw the two independently transported line fields on the surface."))
     _add(t, hou.ToggleParmTemplate("show_samples", "Show Tracking Points", default_value=True,

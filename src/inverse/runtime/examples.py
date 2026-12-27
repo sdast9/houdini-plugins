@@ -27,14 +27,16 @@ def ib_example(node, key):
     section = node.type().definition().sections()["Examples.json"].contents()
     recipe = json.loads(section)[key]
     with hou.undos.group("Set up inverse biomechanics example"):
-        for k in (*_IB_OPTIONS, "thickness", "size", "divisions", "show_fibers", "color_mode", "cutaway",
+        for k in (*_IB_OPTIONS, "thickness", "size", "divisions", "show_fibers", "show_probe", "color_mode", "cutaway",
                   "deformation", "show_samples", "glyph_scale", "view_case", "profile", "steps",
                   *("tube_"+item for item in _IB_TUBE)):
             node.parm(k).revertToDefaults()
         node.setParms(dict(example=key, mesh_source=recipe["mesh"], size=recipe.get("size", 1.),
                            divisions=recipe.get("divisions",2), view_results=0,
-                           show_fibers=int(key in ("tube", "tracking", "inclined","mixed")),
+                           show_fibers=int(key in ("tube", "tracking", "inclined","mixed", "indentation")),
                            refine=recipe.get("refine", "off"), guide_text=ib_wrap(recipe["note"])))
+        if recipe.get("settings"):
+            node.setParms(recipe["settings"])
         node.parm("run_path").set("")
         node.parm("run_status").set("Ready")
         node.parm("view_summary").set("Setup shows the reference geometry.")
@@ -77,6 +79,7 @@ def ib_guide(kwargs):
     message = (
         "1. Start with a synthetic example or choose an unloaded mesh. Decide on model units.\n\n"
         "2. Enter known loads and supports on Experiments. Positive pressure acts into the solid. "
+        "For indentation set the probe geometry, depth and at least two increments on Solver. "
         "Use a different name for each independent load. Reserve one for prediction.\n\n"
         "3. On Data, add one channel per instrument. Use CSV, pasted rows, a single value or SOP "
         "attributes. A channel can mix components. Leave missing readings blank. Set uncertainty "
@@ -109,6 +112,12 @@ def ib_templates(kwargs):
             "regional": "case,kind,scope,region,component,value,unit,sigma\npull,small,volume,body:1,xx,5,%,0.1\npull,displacement,surface,xmax,x,0.05,mm,0.001\n",
             "diameter": "case,x,y,z,x2,y2,z2,distance,unit,sigma\ninflate,-4,0,6,4,0,6,8.32,mm,0.01\n",
         }
+        example = json.loads(node.type().definition().sections()["Examples.json"].contents())["indentation"]
+        tables["indentation_depths"] = ib_table_text([
+            dict(case=r["name"], value=r["value"], unit=example["units"]["length"], role=r["role"])
+            for r in example["cases"]])+"\n"
+        for key, ch in zip(("indenter_force", "indentation_front", "indentation_side"), example["channels"]):
+            tables[key] = ib_table_text([dict(r, unit=ch["unit"], sigma=ch["sigma"]) for r in ch["rows"]])+"\n"
         for name, text in tables.items():
             (dest/(name+".csv")).write_text(text, encoding="utf-8")
         arrays, _ = IBCapture(node).load_mesh()
@@ -121,6 +130,8 @@ def ib_templates(kwargs):
             "Never interpret imported zeroes as missing values. For registered images set i, j and optionally k. "
             "For boundary_motion supply every driven point and only the prescribed components. "
             "For nodal_forces enter the actual point loads, without dividing by area. "
+            "For the indentation CSVs load Spherical Indentation to set the two camera frames and regions. "
+            "Use one indentation case with the depths CSV and a file on each of the three Data channels. "
             "See the asset help for conventions.\n", encoding="utf-8")
         node.parm("data_summary").set(f"Example tables and reference coordinates written to\n{dest}")
         return str(dest)

@@ -17,11 +17,12 @@ This is a self-contained noncommercial Houdini 22 asset. It uses an external bou
 
 ## Choose a worked study
 
-All nine presets expose their data and settings. They use synthetic observations. Their numbers are checks on these specific models and meshes.
+All ten presets expose their data and settings. They use synthetic observations. Their numbers are checks on these specific models and meshes.
 
 | Example | Try this | What to look for |
 | --- | --- | --- |
 | Start Here | Change the measured travel and fit again | A larger travel under the same pull implies a lower modulus |
+| [Spherical Indentation](#spherical-indentation) | Compare the load cell and two cameras at 29° and 61° | Two fits can have the same force and opposite signs of surface strain. Check the coarse mesh error |
 | Pressurized Wall | View experiment 3, enable fiber directions and cut away part of the wall | The tube combines bore diameter, axial force and hoop strain. On the generating grid the recovered families are near ±34.89° with stiffness 59.97 kPa |
 | Force + Images + Strain | Switch divisions from 4 to 2 and compare the held-out load | Discretization can change inferred coefficients even at full local rank |
 | 3D Tracking · Crossing Fibers | Toggle the marker errors on the third load | Nine 3D points per load. The synthetic pair is at ±34° with 42 kPa per family |
@@ -37,6 +38,7 @@ Every case is a static equilibrium from the same unloaded mesh. Create a separat
 
 | Experimental record | Experiments | Data |
 | --- | --- | --- |
+| Spherical indenter | Prescribe depth from geometric touch | Axial or vector force on the probe, tracked displacements, regional strains |
 | Load cell and grip travel | Prescribe measured travel | Signed grip reaction at that boundary |
 | Force-controlled test with tracking | Prescribe total force, traction or nodal forces | Marker motion, gauge length or regional strain |
 | Pressure-controlled inflation | Prescribe inward follower pressure on the internal surface and any axial motion | Diameter, wall movement, hoop strain, axial reaction or volume of a closed cavity |
@@ -69,7 +71,7 @@ For an external mesh, override cell tags with one integer per cell in original i
 
 ## Load cases
 
-Supported primary controls are total force, traction, displacement, follower pressure, tracked boundary motion and nodal forces. The direction vector is normalized, then multiplied by the signed magnitude. A total force is distributed uniformly per unit reference area. Traction is already force per area. Pressure acts normal to the **current** surface and is positive into the solid. On an inner wall this expands the bore. The HDA changes sign for PolyFEM’s outward-traction convention and uses residual backtracking for follower loads. Use a nonlinear material for follower pressure.
+Supported primary controls are total force, traction, displacement, follower pressure, tracked boundary motion, nodal forces and spherical indentation. For vector loads the direction vector is normalized, then multiplied by the signed magnitude. A total force is distributed uniformly per unit reference area. Traction is already force per area. Pressure acts normal to the **current** surface and is positive into the solid. On an inner wall this expands the bore. The HDA changes sign for PolyFEM’s outward-traction convention and uses residual backtracking for follower loads. Use a nonlinear material for follower pressure.
 
 **Fixed Regions** is a comma-separated list of fully fixed regions. Leave it empty if other conditions supply all needed constraints. Use **Additional Conditions** for other supports or loads. A case name of `*` applies the condition across all experiments. For a moving grip lock only the axes whose motion is actually prescribed. A stretch with no transverse slip differs from one with free transverse motion.
 
@@ -86,6 +88,39 @@ pull_2,displacement,0.08,mm,xmax,xmin,1,0,0,check
 ```
 
 For **Tracked Boundary Motion** or **Nodal Forces** also choose a CSV with `point` and the displacement columns `ux,uy,uz` or force columns `fx,fy,fz`. Include only the components you supply, consistent across the file for each case. Use every selected boundary node for prescribed motion. Missing components are free. For forces, each entry is the total on that node. Unlisted nodes receive no contribution from this load. Include `unit` as needed. Either put a case name on every row or omit the case column to reuse the field. For a load series, `value` replaces **Reading Scale** as a dimensionless multiplier. The fitted `load` variable is this multiplier for nodal data and the primary amplitude for the other controls.
+
+## Spherical indentation
+
+**Can two fiber directions feel the same to a load cell?** Load **Spherical Indentation · Force and Image Strain**. A rigid sphere pushes down on the center of a 10 × 10 × 5 mm pad with its base fixed. Two fiber families run at equal and opposite angles from X in the XY plane. The example uses the Holzapfel–Gasser–Ogden law with fixed fiber stiffness, nonlinearity and Poisson ratio. Change the starting matrix modulus or angle under **Materials** to explore alternative fits.
+
+1. Under **Experiments**, inspect the three independent depths. Each starts with the probe 0.08 mm clear of the pad. The tip travels 0.53 mm to reach a depth of 0.45 mm. A positive depth is measured inward from geometric touch. A negative depth ends above the unloaded surface. The IPC barrier can act before geometric touch.
+2. Under **Data**, preview the load cell and projected Green–Lagrange strains. The front view of `ymin` uses X and Z. The side view of `xmax` uses Y and Z. Each camera contributes two normal strains averaged over the reference face. The standard deviations are 0.01 N and 0.05 percentage points. The 0.45 and 0.85 mm cases provide ten scalar readings for fitting. All five readings at 1.10 mm are withheld.
+3. Run the fit, then open **View Report**. On the generating mesh the model recovers about 80 kPa and 29° from 54 kPa and 46°. It predicts about 2.263 N at 1.10 mm. Step through each loading path and hide the sphere to see where nodal forces act. The intermediate states are simulated equilibria. Only the endpoint of each case is scored.
+4. Inspect **Check Complementary Angle**. The frozen model at 61° also predicts 1.429 N at 0.85 mm. Its front horizontal strain is +1.48% where the 29° model predicts −1.11%. The two views reveal which direction stretches more. To isolate the ambiguity on a copy, disable both cameras, fix the matrix modulus at 80 kPa, and fit just the angle from 38° and 52° in separate runs. This comparison tests one alternative and cannot prove uniqueness.
+5. Read the **Mesh Check** and **Probe Sensitivity** results. Subdividing the 160 tetrahedra into 1,280 at frozen coefficients changes the 1.10 mm prediction from about 2.263 N to 1.636 N. This exceeds the stated uncertainty by over 60 standard deviations. Some surface strains can even change sign on a different grid. The example deliberately trades accuracy for speed. Successful recovery on its own synthetic data does not qualify these coefficients for a specimen.
+
+### Import a depth series
+
+Use **Data → Write Templates** on the loaded example to export the four matching files. Keep the first experiment, change its source to a load series, and select `indentation_depths.csv`. Each row supplies one case with the same support and probe. Match the three Data channels to `indenter_force.csv`, `indentation_front.csv` and `indentation_side.csv`. Keep the surface regions, camera axes and projected strain measure from the example. Preview and verify the case names, signs, units and counts. Replace these synthetic values and calibrations with your own.
+
+```csv
+case,value,unit,role
+light,0.45,mm,fit
+firm,0.85,mm,fit
+predict,1.10,mm,check
+```
+
+For a single reading choose **Indenter Force**. Positive axial compression is the force **on the probe** along its outward axis. A signed component can use a world axis or a calibrated frame. A grip reaction is the force applied **to the tissue**. Reverse a sensor sign when its convention differs. Correct for load-cell tare, compliance, contact origin and any preloading before using depth values. A calibrated but uncertain individual depth can also be fitted with the case's load parameter and plausible bounds. A load-cell reading alone generally cannot identify both depth and stiffness.
+
+### Set up another specimen
+
+- Choose a 3D tetrahedral mesh, a supported region and an exposed surface. A flat patch can use its area centroid or a supplied point on the patch. For a curved specimen choose **Point and Outward Axis**, supply a point on a selected triangle and an axis pointing toward the probe. The complete unloaded mesh must lie behind the supporting plane. The patch places the probe. It does not mask collisions on the rest of the specimen.
+- Enter the radius, initial clearance and contact distance in model lengths. The clearance must be at least the contact distance. Depth must stay below the radius and specimen extent. The probe is an inscribed triangulated sphere with eight times the square of the chosen subdivision count in triangles. Check the measured facet gap and the ideal sphere gap separately. A negative ideal gap can reveal faceting error even with positive actual clearance.
+- Use at least two **Load Increments**. Each equilibrium ramp begins at the unloaded shape. Additional pressures, forces and prescribed motions ramp together with probe travel. A sustained preload followed by indentation requires a different loading history. Increase **Seconds per Solve** for dense meshes or longer ramps.
+- The default is classical frictionless IPC. The alternative enables area weighting, the improved maximum operator and the physical barrier. The barrier scale is a numerical stress in MPa. After unit conversion classical IPC divides it by the model contact distance. The area-weighted formulation uses the converted stress directly. Keep the physics and material constants fixed when checking sensitivity. Double probe resolution, halve contact distance, double barrier scale and double increments one at a time. Check for failed comparisons as well as large shifts.
+- **Results → Show Indenter** controls display. The separate `INDENTER` output retains the physical tool. Tissue and probe each carry nodal `contact_force` in model force units. The worker verifies tool motion, opposing resultants and moments, geometric separation, support balance and positive deformation Jacobians. The offline report uses the solved geometry at true scale for contact. Local pressure reconstruction, friction inference, flexible tools and multiple simultaneous probes are outside this model.
+
+**Read PVD** opens the selected endpoint. To inspect the full ramp, load that case’s `output/load_path.pvd` in Read PVD. The raw VTU vector is `contact_forces` in stress × length². In this example 1 kPa·mm² is 0.001 N. The inverse node’s `contact_force` is already converted to N. Repeated P1 points in the VTU can duplicate a tissue node. Sum over unique physical nodes or use `indentation.csv` for probe resultants.
 
 ## Data import
 
@@ -123,6 +158,7 @@ stretch,M2,6.5,2.0,7.6,0.42,-0.04,,mm,0.01
 | `frame,i,j,k` | Named calibration and zero-based image or volume indices. Missing k selects the frame plane |
 | `x2,y2,z2` or `i2,j2,k2` | Second endpoint of a gauge. Use distinct endpoints |
 | `ux,uy,uz` or `du,dv,dw` | Displacement on model axes or calibrated frame axes |
+| `probe_force` or `probe_fx,probe_fy,probe_fz` | Axial compression or signed force components on a rigid indenter. Long rows can select `u,v,w` or `norm` |
 | `fx,fy,fz` and `mx,my,mz` | Force and moment on model axes. Use a long row and frame components for other axes |
 | `exx,eyy,ezz,exy,exz,eyz` | Symmetric strain tensor on model axes. Select a strain measure |
 | `euu,evv,eww,euv,euw,evw` | Symmetric tensor in the calibrated frame. For projected image strain use only `euu,evv,euv` |
@@ -273,6 +309,8 @@ Each **Run Background** snapshots the input into a new numbered working folder. 
 | `manifest.json`, `input/`, `setup.txt` | Solver identity, sources and frozen problem including reference geometry and converted inputs |
 | `status.json`, `worker.log`, `evaluations.jsonl` | State, forward failures and trial history |
 | `checkpoint.json`, `history.csv`, `frozen.json` | Latest accepted best, search history and parameter values fixed before final predictions |
+| `indentation.csv`, `increments.csv` | Final contact and increment diagnostics including force, travel and clearance |
+| `angle_check.csv`, `probe_checks.csv`, `probe_measurements.csv` | Optional complementary angle and frozen numerical comparisons |
 | `results.json`, `report.html` | Summary, warnings and offline exploration |
 | `increments.csv`, `best/case_001/output/load_path.pvd` | With multiple increments, review the equilibrium checks, minimum and maximum J and peak displacement by load fraction. The PVD includes the full path for that case. The ordinary solution files keep the endpoint |
 | `parameters.csv`, `measurements.csv`, `groups.csv` | Estimated values, per-scalar errors and grouped accuracy in physical units |

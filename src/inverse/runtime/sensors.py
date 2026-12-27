@@ -1,13 +1,15 @@
 """Measurement conventions. All locations refer to the unloaded, registered configuration."""
 _IB_TENSOR = ("green", "small", "log", "almansi")
-_IB_VECTORS = ("displacement", "position", "force", "moment", "nominal_stress")
+_IB_VECTORS = ("displacement", "position", "force", "moment", "nominal_stress", "probe_force")
 _IB_GAUGES = ("distance", "extension", "gauge")
 _IB_TOTALS = ("volume", "volume_change", "volume_ratio", "area", "area_change", "area_ratio",
-              "cavity_volume", "contact_pressure", "force", "nominal_stress", "moment")
+              "cavity_volume", "contact_pressure", "force", "nominal_stress", "moment", "probe_force")
 _IB_COLUMNS = {
     **{"u"+k: ("displacement", k) for k in "xyz"},
     **{"d"+k: ("displacement", k) for k in "uvw"},
     **{"f"+k: ("force", k) for k in "xyz"},
+    "probe_force": ("probe_force", "axial"),
+    **{"probe_f"+k: ("probe_force", k) for k in "xyz"},
     **{"m"+k: ("moment", k) for k in "xyz"},
     **{"e"+k: ("strain", k) for k in ("xx", "yy", "zz", "xy", "xz", "yz",
                                         "uu", "vv", "ww", "uv", "uw", "vw", "tt", "aa", "rr", "ta", "ra", "rt")},
@@ -110,7 +112,7 @@ def ib_observation_rows(study, channels):
                     ib_require(kind.removeprefix("image_") in _IB_TENSOR,
                                f"{prefix} choose a strain measure for the strain columns.")
                 kind, comp = str(kind).lower(), str(comp).strip().lower()
-                ib_require(kind in _IB_OBS_KIND and kind not in ("traction","tracked","nodal"),
+                ib_require(kind in _IB_OBS_KIND and kind not in ("traction","tracked","nodal","indentation"),
                            f"{prefix} unknown measurement {kind}.")
                 if kind not in _IB_VECTORS and kind.removeprefix("image_") not in (*_IB_TENSOR, "engineering", "stretch"):
                     comp = ""
@@ -139,6 +141,12 @@ def ib_observation_rows(study, channels):
                             "area_change", "area_ratio", "cavity_volume"):
                     ib_require(coord == "surface" and region != "all",
                                f"{prefix} choose a specific surface, such as xmax or tag:3.")
+                if kind == "probe_force":
+                    ib_require(case.probe is not None, f"{prefix} probe force needs a spherical indentation case.")
+                    ib_require(region in ("all", case.region) and r.get("scope", "auto") in ("auto", "surface"),
+                               f"{prefix} use the loaded surface or all for the probe force.")
+                    region, coord = case.region, "surface"
+                    comp = comp or "axial"
                 if kind == "pressure":
                     ib_require(case.kind == "pressure" and case.name+".load" in study.parameters.active,
                                f"{prefix} a gauge pressure target needs an unknown pressure load. "
@@ -229,6 +237,12 @@ class IBSensor:
         self.ids = np.empty(0, dtype=int)
         self.multiple = 0
         if k == "pressure":
+            return
+        if k == "probe_force":
+            ib_require(comp in ("axial", "x", "y", "z", "u", "v", "w", "norm"),
+                       "Select axial compression or a signed component of force on the probe.")
+            self.axis = (self.case.probe.axis if comp == "axial" else
+                         None if comp == "norm" else fr.axis(comp))
             return
         if self.image:
             ib_require(r["frame"] != "world", "Projected image strain needs a calibrated image frame.")
@@ -378,6 +392,8 @@ class IBSensor:
         count = len(self.rows)
         if self.polar:
             return self._polar(state)
+        if k == "probe_force":
+            return np.full(count, self._vector(state["probe_force"]))
         if k == "pressure":
             return np.full(count, state["amplitude"])
         if k in ("position", "displacement"):

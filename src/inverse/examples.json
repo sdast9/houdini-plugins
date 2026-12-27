@@ -1871,5 +1871,218 @@
     "size": 10.0,
     "divisions": 4,
     "refine": "split"
+  },
+  "indentation": {
+    "schema": 1,
+    "units": {
+      "length": "mm",
+      "stress": "kPa",
+      "force": "N"
+    },
+    "mesh": "pad",
+    "divisions": 4,
+    "size": 10.0,
+    "settings": {
+      "load_steps": 2,
+      "threads": 1,
+      "angle_check": true,
+      "probe_check": "all",
+      "refine": "split"
+    },
+    "materials": [
+      {
+        "name": "pad",
+        "law": "hgo",
+        "E": 54.0,
+        "nu": 0.35,
+        "k1": 150.0,
+        "k2": 4.0,
+        "angle": 46.0,
+        "pair": true,
+        "region": "all"
+      }
+    ],
+    "cases": [
+      {
+        "name": "light",
+        "kind": "indentation",
+        "value": 0.45,
+        "role": "fit",
+        "support": "zmin",
+        "region": "zmax",
+        "radius": 6.0,
+        "clearance": 0.08,
+        "dhat": 0.04,
+        "barrier_mpa": 6.4,
+        "segments": 16
+      },
+      {
+        "name": "firm",
+        "kind": "indentation",
+        "value": 0.85,
+        "role": "fit",
+        "support": "zmin",
+        "region": "zmax",
+        "radius": 6.0,
+        "clearance": 0.08,
+        "dhat": 0.04,
+        "barrier_mpa": 6.4,
+        "segments": 16
+      },
+      {
+        "name": "predict",
+        "kind": "indentation",
+        "value": 1.1,
+        "role": "check",
+        "support": "zmin",
+        "region": "zmax",
+        "radius": 6.0,
+        "clearance": 0.08,
+        "dhat": 0.04,
+        "barrier_mpa": 6.4,
+        "segments": 16
+      }
+    ],
+    "frames": [
+      {
+        "name": "front",
+        "u": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "v": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "spacing": [
+          0.1,
+          0.1,
+          0.1
+        ]
+      },
+      {
+        "name": "side",
+        "u": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "v": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "origin": [
+          10.0,
+          0.0,
+          0.0
+        ],
+        "spacing": [
+          0.1,
+          0.1,
+          0.1
+        ]
+      }
+    ],
+    "channels": [
+      {
+        "name": "Load cell",
+        "case": "light",
+        "kind": "probe_force",
+        "region": "all",
+        "unit": "N",
+        "sigma": 0.01,
+        "rows": [
+          {
+            "case": "light",
+            "probe_force": 0.510365486
+          },
+          {
+            "case": "firm",
+            "probe_force": 1.429296756
+          },
+          {
+            "case": "predict",
+            "probe_force": 2.262595592
+          }
+        ]
+      },
+      {
+        "name": "Front camera",
+        "case": "light",
+        "kind": "image_green",
+        "component": "uu",
+        "frame": "front",
+        "region": "ymin",
+        "scope": "surface",
+        "unit": "%",
+        "sigma": 0.05,
+        "rows": [
+          {
+            "case": "light",
+            "euu": -0.428403897,
+            "evv": 0.18486621
+          },
+          {
+            "case": "firm",
+            "euu": -1.114773229,
+            "evv": -0.064310701
+          },
+          {
+            "case": "predict",
+            "euu": -1.686274948,
+            "evv": -0.321913349
+          }
+        ]
+      },
+      {
+        "name": "Side camera",
+        "case": "light",
+        "kind": "image_green",
+        "component": "uu",
+        "frame": "side",
+        "region": "xmax",
+        "scope": "surface",
+        "unit": "%",
+        "sigma": 0.05,
+        "rows": [
+          {
+            "case": "light",
+            "euu": 0.507142447,
+            "evv": 0.350336394
+          },
+          {
+            "case": "firm",
+            "euu": 1.479125751,
+            "evv": 0.248791475
+          },
+          {
+            "case": "predict",
+            "euu": 2.19149674,
+            "evv": -0.019896693
+          }
+        ]
+      }
+    ],
+    "variables": [
+      {
+        "target": "pad.E",
+        "min": 20.0,
+        "max": 200.0
+      },
+      {
+        "target": "pad.angle",
+        "min": 5.0,
+        "max": 85.0
+      }
+    ],
+    "note": "A sphere presses a synthetic fiber pad. Fit the matrix modulus and paired fiber angle at 0.45 and 0.85 mm. Predict 1.10 mm without fitting it. Look for 80 kPa and 29°. Compare the second angle in View Report. The force alone can hide a different fiber direction. The small mesh makes this a quick demonstration. Review the mesh check before interpreting it."
   }
 }

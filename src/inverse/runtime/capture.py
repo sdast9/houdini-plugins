@@ -1,24 +1,25 @@
 """Houdini inputs are resolved once. Background jobs read only numeric mesh arrays and JSON."""
 import hou
 
-_IB_TRIPLES = {"base", "axis", "origin", "direction", "u", "v", "spacing", "rmin", "rmax", "pos", "end"}
+_IB_PROBE = ("formulation", "radius", "clearance", "dhat", "barrier_mpa", "segments", "placement", "target", "axis")
+_IB_TRIPLES = {"target", "base", "axis", "origin", "direction", "u", "v", "spacing", "rmin", "rmax", "pos", "end"}
 _IB_FIELDS = {
     "material": ("materials", ("name", "region", "law", "E", "nu", "c1", "c2", "k", "mu", "alpha",
                                "D", "k1", "k2", "kappa", "angle", "elevation", "pair", "orientation", "base", "axis",
                                "origin", "field", "file", "normal", "normal_file")),
     "case": ("experiments", ("name", "kind", "value", "unit", "region", "support", "direction", "lock",
-                              "role", "weight", "source", "file", "map", "nodes", "multiplier")),
+                              "role", "weight", "source", "file", "map", "nodes", "multiplier", *_IB_PROBE)),
     "extra": ("conditions", ("case", "kind", "value", "unit", "region", "direction", "lock", "nodes", "multiplier")),
     "data": ("channels", ("name", "case", "kind", "component", "scope", "region", "frame", "unit",
                           "sigma", "weight", "rho", "role", "shear", "source", "file", "map", "table", "sop",
-                          "attr", "basis", "value", "pos", "end")),
+                          "attr", "basis", "value", "pos", "end", "probe_component")),
     "variable": ("variables", ("owner", "key", "min", "max", "scale", "regularize", "prior", "prior_sd")),
     "link": ("links", ("first", "second", "sd")),
     "frame": ("frames", ("name", "origin", "u", "v", "spacing")),
     "region": ("regions", ("name", "rmin", "rmax")),
 }
 _IB_OPTIONS = ("mode", "loss", "threshold", "balance", "starts", "iterations", "seed", "fd",
-               "tolerance", "timeout", "limit", "equilibrium", "threads", "profile", "steps", "refine", "noise_runs", "load_steps")
+               "tolerance", "timeout", "limit", "equilibrium", "threads", "profile", "steps", "refine", "noise_runs", "load_steps", "angle_check", "probe_check")
 _IB_TUBE = ("sectors", "layers", "rings", "inner", "outer", "length")
 
 
@@ -103,6 +104,8 @@ class IBCapture:
         if src in ("cube", "square"):
             arrays = ib_grid(get("divisions"), 3 if src == "cube" else 2,
                              ib_number(get("size"), "Example size", positive=True))
+        elif src == "pad":
+            arrays = ib_pad(get("divisions"), ib_number(get("size"), "Pad width", positive=True))
         elif src == "tube":
             tube = {k: get("tube_"+k) for k in _IB_TUBE}
             arrays = ib_tube(**tube)
@@ -179,6 +182,13 @@ class IBCapture:
         cases = []
         for row in ib_form(self.node, "case"):
             default = {k: v for k, v in row.items() if k not in ("file", "source", "map")}
+            if row["kind"] != "indentation":
+                for key in _IB_PROBE:
+                    default.pop(key)
+            elif row["placement"] != "axis":
+                default.pop("axis")
+                if row["placement"] == "center":
+                    default.pop("target")
             if row["source"] == "single":
                 cases.append(default)
                 continue
@@ -193,6 +203,11 @@ class IBCapture:
                     if k in line:
                         entry[k] = line[k]
                 entry["kind"] = entry["kind"].strip().lower()
+                ib_require((entry["kind"] == "indentation") == (row["kind"] == "indentation"),
+                           "Set up a dedicated Spherical Indentation series for a single probe geometry.")
+                if entry["kind"] == "indentation":
+                    ib_require(not any(k in line for k in ("dx", "dy", "dz", "lock")),
+                               "The probe axis is set on Experiments. Remove direction and lock columns.")
                 if entry["kind"] in ("tracked", "nodal"):
                     ib_require(row["kind"] == entry["kind"],
                                "Set the nodal load kind on Experiments so its readings file is visible.")
@@ -222,9 +237,12 @@ class IBCapture:
         for row in ib_form(self.node, "data"):
             ch = {k: row[k] for k in ("name", "case", "kind", "component", "scope", "region", "frame",
                                         "unit", "weight", "sigma", "rho", "shear", "role")}
+            if row["kind"] == "probe_force":
+                ib_require(row["source"] != "sop", "Use a load cell table, file or value for the indenter force.")
+                ch.update(component=row["probe_component"], region="all", scope="auto")
             if row["source"] == "single":
                 record = {"value": row["value"]}
-                if row["scope"] == "point" or row["kind"] in _IB_GAUGES:
+                if ch["scope"] == "point" or row["kind"] in _IB_GAUGES:
                     record.update(dict(zip("xyz", row["pos"])))
                     if row["kind"] in _IB_GAUGES:
                         record.update(dict(zip(("x2", "y2", "z2"), row["end"])))
@@ -235,8 +253,11 @@ class IBCapture:
                 ch["rows"] = self.table(row, "measurements")
             # A channel-level grip default should never constrain an explicit image/marker location.
             for measurement in ch["rows"]:
-                if any(k in measurement for k in ("x", "i", "point")):
+                if any(k in measurement for k in ("x", "i", "point", "probe_force", "probe_fx", "probe_fy",
+                                                   "probe_fz")) or measurement.get("kind") == "probe_force":
                     measurement.setdefault("region", "all")
+                if measurement.get("kind") == "probe_force" and row["kind"] != "probe_force":
+                    measurement.setdefault("component", "axial")
             channels.append(ch)
         return channels
 
@@ -248,7 +269,17 @@ class IBCapture:
                     regions=[dict(name=r["name"], min=r["rmin"], max=r["rmax"]) for r in ib_form(node, "region")],
                     materials=self.materials(arrays), cases=self.cases(), channels=self.channels(),
                     frames=list(ib_form(node, "frame")), variables=[], links=list(ib_form(node, "link")))
+        if node.evalParm("example") == "indentation" and spec["channels"]:
+            presets = json.loads(node.type().definition().sections()["Examples.json"].contents())
+            tables = {ch["name"]:ib_table_text(ch["rows"]) for ch in presets["indentation"]["channels"]}
+            if all(row["source"] == "table" and row["table"] == tables.get(row["name"])
+                   for row in ib_form(node, "data")):
+                spec["synthetic_source"] = "Spherical indentation"
         # Keep direct solves byte-compatible with snapshots written before load ramps.
+        if spec["settings"]["probe_check"] == "off":
+            del spec["settings"]["probe_check"]
+        if not spec["settings"]["angle_check"]:
+            del spec["settings"]["angle_check"]
         if spec["settings"]["load_steps"] == 1:
             del spec["settings"]["load_steps"]
         spec["units"]["thickness"] = node.evalParm("thickness")

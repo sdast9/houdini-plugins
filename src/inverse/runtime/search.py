@@ -78,7 +78,7 @@ class IBSearch:
                            "Increase Search Solve Budget and use Restart from Best.")
         self.calls += 1
         self.progress(f"{self.stage}  ·  {case.name}  ·  solve {self.calls}")
-        return ib_solve(self.study, case, values, directory, self.binary, self.cancel)
+        return ib_solve(self.study, case, values, directory, self.binary, self.cancel, preview=final)
 
     def evaluate(self, q):
         self.guard()
@@ -209,6 +209,8 @@ class IBSearch:
                 delta = float(np.max(abs(change)))
                 predicted = -float(grad@change) - .5*float(np.linalg.norm(jac@change)**2)
                 if delta < max(1e-12, .01*tol):
+                    if attempt == 0:
+                        return current, "step tolerance"
                     break
                 if predicted > 0.:
                     try:

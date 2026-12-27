@@ -73,8 +73,27 @@ class IBStudy:
             ib_require(val.is_integer() and lo <= val <= hi, f"{name} must be between {lo} and {hi}.")
             o[name] = int(val)
         ib_require(1e-8 <= o["fd"] <= .1 and o["equilibrium"] <= .01, "Check finite difference and force tolerances.")
+        checks = {"off": (), "all": ("resolution", "distance", "stiffness", "increments"),
+                  **{k: (k,) for k in ("resolution", "distance", "stiffness", "increments")}}
+        choice = o.get("probe_check", "off")
+        ib_require(choice in checks, "Unknown probe sensitivity option.")
+        self.probe_checks = checks[choice]
+        if self.probe_checks:
+            ib_require(any(c.probe for c in self.cases), "Probe checks need an indentation case. Turn them off on Solver.")
+            ib_require("resolution" not in self.probe_checks or all(not c.probe or c.probe.segments <= 24
+                       for c in self.cases), "Use at most 24 probe subdivisions for the doubled resolution check.")
+            ib_require("increments" not in self.probe_checks or o["load_steps"] <= 64,
+                       "Use at most 64 load increments for the doubled increment check.")
+        if any(c.probe for c in self.cases):
+            ib_require(o["load_steps"] > 1, "Spherical indentation requires a ramp. "
+                       "Set Load Increments on Solver to at least 2.")
         self.parameters = IBParameters(self, spec.get("variables", []), spec.get("links", []))
         ib_require(o["mode"] == "forward" or self.parameters.count > 0, "Add a variable to fit or check sensitivity.")
+        if o.get("angle_check"):
+            ib_require(len(self.materials.layers) == 1 and self.materials.layers[0][2]
+                       and self.materials.layers[0][1] in ("hgo", "goh") and any(ch["rows"] for ch in spec["channels"]),
+                       "Check Complementary Angle needs one material with paired fibers and measured responses. "
+                       "Turn it off on Fit for other studies.")
         if o["mode"] != "fit":
             o["noise_runs"] = o["profile"] = 0
         ib_require(o["profile"] <= self.parameters.count, "Profile variable number exceeds the variable count.")
@@ -149,6 +168,11 @@ class IBStudy:
             self.warnings.append("Fewer observations than unknowns. The data cannot constrain all parameters.")
         if o["mode"] != "forward" and not any(c.role == "check" for c in self.cases):
             self.warnings.append("No independent load is held out. Reserve a case to test prediction.")
+        if any(c.probe for c in self.cases):
+            self.warnings.append("Depth starts at geometric touch. Frictionless IPC can engage up to one contact "
+                                 "distance earlier. Check the tissue mesh, probe resolution and contact settings.")
+            if any(c.probe and c.probe.error >= c.probe.dhat for c in self.cases):
+                self.warnings.append("The maximum faceting error reaches the contact distance. Increase probe resolution.")
         if any(c.follow for c in self.cases):
             self.warnings.append("Positive pressure compresses the solid. Follower loads use residual backtracking.")
         if any(r["kind"].endswith("small") for r in self.rows):
@@ -185,10 +209,18 @@ class IBStudy:
         for case in self.cases[:20]:
             lines.append(f"{case.name}   {case.role}   {case.kind} {case.amplitude:g}   " +
                          " / ".join(f"{p['region']} ({len(p['ix'])} facets)" for p in case.parts))
+            if case.probe:
+                p = case.probe
+                lines.append(f"    Sphere R {p.radius:g}   •   {p.formulation} IPC   •   travel {case.amplitude+p.gap:g}   •   "
+                             f"contact distance {p.dhat:g}   •   faceting ≤ {p.error:.4g}")
         if len(self.cases) > 20:
             lines.append(f"and {len(self.cases)-20} more cases")
         if self.settings["load_steps"] > 1:
             lines.append(f"{self.settings['load_steps']} quasistatic increments per call. Only final states enter the data fit.")
+        if self.probe_checks:
+            lines.append("Probe checks at fixed parameters   •   "+", ".join(self.probe_checks))
+        if self.settings.get("angle_check"):
+            lines.append("Replay the complementary fiber angle after freezing the model.")
         if self.noise.blocks:
             lines.append(f"{len(self.noise.blocks)} correlated training groups")
         if self.settings["noise_runs"]:

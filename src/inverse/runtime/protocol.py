@@ -170,7 +170,7 @@ _IB_FORCE = {"n": 1., "mn": .001, "kn": 1000., "un": 1.e-6, "µn": 1.e-6, "nn": 
 _IB_STRESS = {"pa": 1., "kpa": 1.e3, "mpa": 1.e6, "gpa": 1.e9, "mmhg": 133.322387415,
               "cmh2o": 98.0665, "n/mm2": 1.e6, "bar": 1.e5, "mPa": 1.e-3}
 _IB_OBS_KIND = {
-    "tracked": "ratio", "nodal": "ratio",
+    "tracked": "ratio", "nodal": "ratio", "indentation": "length", "probe_force": "force",
     "displacement": "length", "position": "length", "distance": "length", "extension": "length",
     "force": "force", "moment": "moment", "traction": "stress", "pressure": "stress",
     "contact_pressure": "stress", "nominal_stress": "stress", "volume": "volume",

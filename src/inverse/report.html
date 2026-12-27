@@ -29,6 +29,17 @@ summary{cursor:pointer;font-weight:560}details+details{margin-top:14px}pre{white
 a{color:var(--fit);text-underline-offset:4px}.links{display:flex;gap:16px;flex-wrap:wrap;margin:12px 0}
 footer{font-size:12px;color:var(--muted);margin:24px 0 0}#legend{margin-top:10px}#curveSummary{margin-bottom:4px}.row,.row label{max-width:100%;min-width:0}.message,#markerNote,#reason{overflow-wrap:anywhere}#method{max-width:55ch}
 [hidden]{display:none!important}
+#model.probe #mesh{height:342px}
+#forceCurve{height:236px;cursor:crosshair}#loadPath{align-items:center}
+#probeStats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:6px 0 14px}
+#probeStats b{font-size:18px;display:block;letter-spacing:-.02em}#probeStats div{border-left:2px solid var(--line);padding-left:11px}
+#probeStats div:first-child{border-color:var(--fit)}#probeStats small{display:block}
+#probeNav{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}#probeNav button{font-size:13px;padding:5px 10px}
+#probeNav [aria-pressed=true]{color:var(--ink);border-color:var(--fit);background:var(--fit)}
+#probeNav [aria-pressed=true].check{background:var(--check);border-color:var(--check)}
+#angles p,#contact p{margin:5px 0}#angles td:last-child{font-weight:600}
+#scaleBar,#stepBar{min-height:34px}#contactChart{min-width:0}
+@media(max-width:520px){#model.probe #mesh{height:280px}#probeStats b{font-size:14px}#probeStats div{padding-left:5px}#probeStats{gap:5px}}
 @media(max-width:860px){.split{grid-template-columns:minmax(0,1fr)}.sheet{padding:14px}#mesh{height:253px}}
 @media(max-width:460px){.summary{grid-template-columns:1fr 1fr}.heading{align-items:start}button,select{min-height:40px}main{padding-top:16px}.row{gap:7px}}
 @media print{*{print-color-adjust:exact}main{padding:2px}.sheet{break-inside:avoid}.scroller{max-height:none}.links,button{display:none}}
@@ -46,8 +57,11 @@ footer{font-size:12px;color:var(--muted);margin:24px 0 0}#legend{margin-top:10px
 <div class="spread"><h2>Predicted motion</h2><select id="case" aria-label="Load case"></select></div>
 <canvas id="mesh" aria-label="Surface displacement in the selected experiment. Drag to rotate the model."></canvas>
 <div class="legend small"><span>0</span><span class="ramp"></span><span id="peak"></span></div>
-<div class="bar"><label for="amplify">Display scale</label><input type="range" id="amplify" min="0" max="4" step=".1" value="1"><output id="factor">1×</output><button id="reset">Reset</button></div>
+<div id="scaleBar" class="bar"><label for="amplify">Display scale</label><input type="range" id="amplify" min="0" max="4" step=".1" value="1"><output id="factor">1×</output><button id="reset">Reset</button></div>
+<div id="stepBar" class="bar" hidden><label for="loadStep">Solved step</label><input type="range" id="loadStep" min="0" max="1" step="1" value="1"><output id="stepText"></output><button id="home">Reset</button></div>
 <div class="row" style="margin:12px 0">
+<label class="row" id="pcontrol" hidden><input type="checkbox" id="indenter" checked> Indenter</label>
+<label class="row" id="lcontrol" hidden><input type="checkbox" id="contacts"> Nodal forces</label>
 <label class="row" id="fcontrol"><input type="checkbox" id="fibers" checked> Fiber directions</label>
 <label class="row" id="mcontrol"><input type="checkbox" id="markers"> Marker errors</label></div>
 <p id="markerNote" class="small" hidden></p>
@@ -60,6 +74,31 @@ footer{font-size:12px;color:var(--muted);margin:24px 0 0}#legend{margin-top:10px
 <p class="small" id="rankNote"></p>
 <div id="optimization"><h3 id="curveSummary"></h3><canvas id="curve" aria-label="Objective versus accepted steps on a logarithmic scale"></canvas></div>
 </div>
+</section>
+<section class="sheet" id="contact" hidden>
+<div class="spread line"><h2>Indentation response</h2><span id="toolInfo" class="small muted"></span></div>
+<div id="loadPath" class="split">
+<div id="contactChart"><canvas id="forceCurve" aria-label="Axial force versus depth. Symbols show individual endpoints. The line connects the selected case’s solved increments."></canvas>
+<div class="row small"><span class="fit">● Training</span><span class="check">◆ Held out</span><span id="measuredKey">○ Measured</span><span class="muted">— Selected ramp</span></div></div>
+<div class="panel"><div id="probeNav" aria-label="Select an indentation experiment"></div>
+<div id="probeStats"><div><small id="depthLabel">Depth</small><b id="depth"></b></div><div><small>Axial force</small><b id="axial"></b></div><div><small>Minimum gap</small><b id="gap"></b></div></div>
+<p id="probeStep" class="small"></p><p id="probeLaw" class="small"></p>
+<p class="small">Zero depth is geometric touch. The barrier can produce force before touch. Each experiment starts unloaded. Only its last step is compared with readings.</p>
+</div></div>
+<details><summary>Inspect the solved load path</summary><div id="loadSteps"></div>
+<p class="small">The gap uses the actual triangular surfaces. The smooth gap uses the nominal radius and can be negative with coarse facets. Nodal forces depend on the discretization. They do not measure local pressure.</p></details>
+</section>
+<section class="sheet" id="contactChecks" hidden>
+<div class="spread"><h2>Probe sensitivity</h2><span id="probePeak" class="pill small"></span></div>
+<p>Each replay changes one numerical setting. The tissue mesh, loads, fiber directions and material coefficients stay fixed.</p>
+<div id="probeSummary"></div>
+<details><summary>Compare every experiment</summary><div id="probeResponses"></div></details>
+<p class="small">Peak change / σ is the largest absolute change across measured quantities, divided by each reading’s uncertainty. Resolve large changes before interpreting a calibration.</p>
+</section>
+<section class="sheet" id="angles" hidden>
+<div class="spread"><h2>Can the measurements distinguish the fiber angles?</h2><span class="pill small" id="anglePair"></span></div>
+<p id="angleNote"></p><div id="angleRows"></div>
+<p class="small" id="angleExplanation">All other parameters stay fixed. The last column shows the RMS change divided by the stated uncertainty of each reading. Values below one indicate little separation for that group. One alternative cannot establish uniqueness.</p>
 </section>
 <section class="sheet" id="tracking">
 <div class="spread line"><h2>Measurements and predictions</h2><div class="row"><select id="signal" aria-label="Observed quantity"></select>
@@ -220,43 +259,206 @@ for(const f of ["results.json",...(r.parameters.length?["parameters.csv"]:[]),..
 }
 r.cases.forEach((q,i)=>$("case").add(new Option(q.name+" · "+part(q.role),i)));
 const firstCheck=r.cases.findIndex((q,i)=>q.role==="check"&&data.meshes[i]);if(firstCheck>=0)$("case").value=firstCheck;
+const probes=r.cases.map((q,i)=>({...q,index:i})).filter(q=>q.probe);
+const byProbe=new Map(probes.map(q=>[q.name,q]));
+const readings=data.samples.filter(q=>byProbe.has(q[0])&&q[2]==="probe_force"&&q[3]==="axial");
+const units=r.model_units,angleCheck=r.angle_check;
+let forceHits=[],lastContact="";
+if(probes.length){
+ $("contact").hidden=false;
+ if(r.synthetic_source)$("intro").textContent="Synthetic teaching data  ·  "+$("intro").textContent;
+ if(probes.length===r.cases.length){
+    put("heading",r.mode==="fit"?"Spherical indentation · calibration":r.mode==="forward"?"Spherical indentation · prediction":"Spherical indentation · sensitivity");
+    $("intro").textContent+="  ·  Frictionless contact";
+ }
+ $("measuredKey").hidden=!readings.length;
+ if(r.mode==="forward")$("contactChart").querySelector(".fit").textContent="● Prediction";
+ elem("a","indentation.csv",$("files")).href="indentation.csv";
+ probes.forEach(q=>{
+    const b=elem("button",q.name+" · "+fmt(q.value)+" "+q.unit,$("probeNav"));
+    b.type="button";b.className=q.role;b.dataset.index=q.index;
+    b.onclick=()=>chooseCase(q.index);
+ });
+}
+if(r.probe_checks?.length){
+ $("contactChecks").hidden=false;
+ const checks=r.probe_checks, labels={resolution:"Double probe resolution",distance:"Halve contact distance",stiffness:"Double barrier scale",increments:"Double load increments"};
+ const peak=items=>items.reduce((v,q)=>Math.max(v,q.peak_sigma??-1),-1);
+ const show=x=>x<0?"—":fmt(x,3);
+ put("probePeak",checks.filter(q=>!q.failure).length+" / "+checks.length+" completed");
+ table("probeSummary",["Change","Completed","Max |Δ force| · "+units.force,"Peak change / σ"],
+   Object.keys(labels).filter(k=>checks.some(q=>q.check===k)).map(k=>{
+      const rows=checks.filter(q=>q.check===k),ok=rows.filter(q=>!q.failure);
+      return [labels[k],ok.length+" / "+rows.length,ok.length?fmt(ok.reduce((v,q)=>Math.max(v,Math.abs(q.delta_force)),0)):"—",show(peak(rows))]
+   }));
+ table("probeResponses",["Case","Change","Reference · "+units.force,"Replay · "+units.force,"Gap · "+units.length,"Smooth gap","Peak change / σ"],
+   checks.map(q=>[q.case,labels[q.check],fmt(q.reference_force,5),q.failure?"Failed":fmt(q.force,5),fmt(q.gap),fmt(q.sphere_gap),fmt(q.peak_sigma,3)]));
+ for(const file of ["probe_checks.csv","probe_measurements.csv"])if(r.exports[file])elem("a",file,$("files")).href=file;
+}
+if(angleCheck){
+ $("angles").hidden=false;
+ const a=angleCheck;
+ put("anglePair",fmt(a.angle)+"°  /  "+fmt(a.alternative)+"°");
+ if(!a.groups){
+    put("angleNote",a.failure||a.skipped);
+    $("angleExplanation").hidden=true;
+ }else{
+    elem("a","angle_check.csv",$("files")).href="angle_check.csv";
+    const cells=a.groups.filter(g=>g.role==="fit"), force=cells.filter(g=>g.kind==="probe_force"&&g.component==="axial");
+    const images=cells.filter(g=>g.kind.startsWith("image_"));
+    const compare=force.length&&images.length&&force.every(g=>g.normalized_rms<1)&&images.some(g=>g.normalized_rms>=1);
+    put("angleNote",(compare?"The two angles give nearly identical axial forces. The image strains separate them. ":"")
+        +"The second prediction uses 90° minus the frozen angle, without refitting."
+        +(a.group_count>1000?" The first 1,000 groups are shown.":""));
+    table("angleRows",["Case","Set","Channel","Component","Mean · "+fmt(a.angle)+"°","Mean · "+fmt(a.alternative)+"°","Unit","Change / σ"],
+       a.groups.map(g=>{
+          const ratio=g.kind.startsWith("image_")&&g.unit==="1";
+          return [g.case,part(g.role),g.channel,g.component||title(g.kind),fmt(g.predicted*(ratio?100:1),5),
+              fmt(g.alternative*(ratio?100:1),5),ratio?"%":g.unit,fmt(g.normalized_rms,3)]
+       }));
+ }
+}
+function plotProbe(info,step){
+ if(!probes.length)return;
+ const q=info.probe?info:probes[0],p=q.probe,active=step||p.path.at(-1);
+ put("depth",fmt(active.depth)+" "+units.length);
+ put("axial",fmt(active.compression,5)+" "+units.force);
+ put("gap",fmt(active.gap)+" "+units.length);
+ put("probeStep","Step "+active.increment+" of "+(p.path.length-1)+"  ·  "+active.active_probe_nodes+
+     " loaded probe nodes  ·  Pair balance error "+fmt(active.pair_balance,3));
+ const key=q.name;
+ if(lastContact!==key){
+    lastContact=key;
+    for(const b of $("probeNav").children)b.setAttribute("aria-pressed",String(r.cases[+b.dataset.index]===q));
+    put("toolInfo",(p.formulation==="convergent"?"Area-weighted IPC":"Classic IPC")+"  ·  R "+fmt(p.radius)+" "+units.length+"  ·  "+(8*p.segments*p.segments).toLocaleString()+" triangles  ·  Compression positive");
+    put("probeLaw","Contact distance "+fmt(p.dhat)+" "+units.length+"  ·  Initial clearance "+fmt(p.clearance)+" "+units.length+
+        "  ·  Barrier scale "+fmt(p.barrier_mpa)+" MPa  ·  Maximum faceting error "+fmt(p.faceting_error)+" "+units.length);
+    table("loadSteps",["Step","Travel","Depth","Force · "+units.force,"Gap","Smooth gap","Min J","Force error","Pair error","Moment error"],
+        p.path.map(t=>[t.increment,fmt(t.travel),fmt(t.depth),fmt(t.compression,6),fmt(t.gap),fmt(t.sphere_gap),
+            fmt(t.min_J),fmt(t.force_balance,3),fmt(t.pair_balance,3),fmt(t.moment_balance,3)]));
+ }
+ const {c,w,h}=canvas("forceCurve"),left=56,right=w-18,base=h-38,top=29;
+ let x0=0,x1=0,y0=0,y1=0;
+ const include=(x,y)=>{x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)};
+ probes.forEach(v=>include(v.value,v.probe.compression));
+ readings.forEach(v=>include(byProbe.get(v[0]).value,v[6]));
+ p.path.forEach(v=>include(v.depth,v.compression));
+ if(x1===x0)x1=x0+1;if(y1===y0)y1=y0+1;
+ const X=x=>left+(right-left)*(x-x0)/(x1-x0),Y=y=>base-(base-top)*(y-y0)/(y1-y0);
+ c.fillStyle=color.ink;c.textAlign="left";c.fillText("Axial force ("+units.force+")",0,12);
+ for(let j=0;j<=4;j++){
+    const y=y0+(y1-y0)*j/4,x=x0+(x1-x0)*j/4;
+    line(c,left,Y(y),right,Y(y),color.grid);
+    c.textAlign="right";c.fillText(fmt(y,3),left-7,Y(y)+4);
+    if(w>375||j%2===0){c.textAlign=j===4?"right":"center";c.fillText(fmt(x,3),X(x),base+16)}
+ }
+ c.textAlign="center";c.fillText("Indentation ("+units.length+")",(left+right)/2,h-4);
+ c.setLineDash([3,4]);line(c,X(0),base,X(0),top,"#8193a0");c.setLineDash([]);
+ c.lineWidth=1.9;
+ p.path.forEach((t,j)=>{
+    const v=p.path[j-1];
+    if(j)line(c,X(v.depth),Y(v.compression),X(t.depth),Y(t.compression),color[q.role]);
+    c.fillStyle=color[q.role];c.beginPath();c.arc(X(t.depth),Y(t.compression),2.6,0,2*Math.PI);c.fill()
+ });
+ forceHits=[];
+ probes.forEach(v=>{
+    const x=X(v.value),y=Y(v.probe.compression);
+    forceHits.push([x,y,v.index]);c.fillStyle=color[v.role];c.beginPath();
+    if(v.role==="check"){c.moveTo(x,y-5);c.lineTo(x+5,y);c.lineTo(x,y+5);c.lineTo(x-5,y);c.closePath()}
+    else c.arc(x,y,4.2,0,Math.PI*2);
+    c.fill()
+ });
+ c.lineWidth=1.3;c.strokeStyle="#e9f1f3";
+ readings.forEach(t=>{c.beginPath();c.arc(X(byProbe.get(t[0]).value),Y(t[6]),7,0,2*Math.PI);c.stroke()});
+ c.lineWidth=1.5;c.strokeStyle=color[q.role];c.beginPath();c.arc(X(active.depth),Y(active.compression),10,0,2*Math.PI);c.stroke()
+}
+$("forceCurve").onclick=e=>{
+ const b=$("forceCurve").getBoundingClientRect();
+ const q=forceHits.find(([x,y])=>Math.hypot(e.clientX-b.left-x,e.clientY-b.top-y)<13);
+ if(q)chooseCase(q[2])
+};
+function chooseCase(index){
+ $("case").value=index;
+ const stages=data.meshes[index]?.probe?.frames?.length||0;
+ $("loadStep").max=stages;$("loadStep").value=stages;
+ drawModel()
+}
 let yaw=.64,pitch=-.46,drag=null,hits=[];
+const stageCount=data.meshes[+$("case").value]?.probe?.frames?.length||0;
+$("loadStep").max=stageCount;$("loadStep").value=stageCount;
 function drawModel(){
- const i=+$("case").value,m=data.meshes[i],info=r.cases[i],amp=+$("amplify").value;
+ const i=+$("case").value,m=data.meshes[i],info=r.cases[i],amp=m?.probe?1:+$("amplify").value;
+ const tool=m?.probe,showTool=tool&&$("indenter").checked,frame=tool?.frames?.[+$("loadStep").value];
+ const step=info.probe?.path.at(frame?.index??-1),u=frame?.u||m?.u;
+ $("stepBar").hidden=!tool?.frames?.length;$("scaleBar").hidden=!!tool;
+ $("lcontrol").hidden=$("pcontrol").hidden=!tool;
+ if(tool&&$("contacts").checked)$("contacts").title="Disk area follows force magnitude. All surface nodes are projected, including those behind the probe.";
+ if(step)put("stepText",step.increment+" / "+(info.probe.path.length-1));
+ plotProbe(info,step);
+ $("model").classList.toggle("probe",!!tool);
  const {c,w,h}=canvas("mesh");
  put("factor",amp.toFixed(1)+"×");
- put("peak",fmt(info.max_displacement)+" "+r.model_units.length+" displacement");
+ const peak=step?.max_displacement??info.max_displacement;
+ put("peak",fmt(peak)+" "+r.model_units.length+" displacement");
  put("state",title(info.kind)+" on "+info.region+" · "+fmt(info.value)+" "+info.unit+" · minimum J "+fmt(info.min_J,4));
+ if(step)put("state",fmt(step.depth)+" "+units.length+" depth  ·  "+fmt(step.compression,5)+" "+units.force+" on the probe  ·  Minimum J "+fmt(step.min_J));
  $("fcontrol").hidden=!m?.fibers?.length;
  hits=[];
- $("mcontrol").hidden=!m?.markers?.length;
- $("markerNote").hidden=!m?.markers?.length||!$("markers").checked;
+ $("mcontrol").hidden=!!frame||!m?.markers?.length;
+ $("markerNote").hidden=!!frame||!m?.markers?.length||!$("markers").checked;
  if(!m){c.fillStyle=color.ink;c.textAlign="center";c.font="13px system-ui";c.fillText("Open the full geometry in Houdini.",w/2,h/2);return}
- const mid=[0,1,2].map(k=>(Math.max(...m.x.map(p=>p[k]))+Math.min(...m.x.map(p=>p[k])))/2);
+ const all=showTool?m.x.concat(tool.x):m.x;
+ const mid=[0,1,2].map(k=>(Math.max(...all.map(p=>p[k]))+Math.min(...all.map(p=>p[k])))/2);
  const a=m.dim===2?0:yaw,b=m.dim===2?-Math.PI/2:pitch;
  const rot=p=>[p[0]*Math.cos(a)-p[1]*Math.sin(a),p[2]*Math.cos(b)-(p[0]*Math.sin(a)+p[1]*Math.cos(a))*Math.sin(b),
  (p[0]*Math.sin(a)+p[1]*Math.cos(a))*Math.cos(b)+p[2]*Math.sin(b)];
- const points=m.x.map((p,j)=>rot(p.map((z,k)=>z-mid[k]+amp*m.u[j][k])));
- const ext=[0,1].map(j=>points.reduce((v,p)=>Math.max(Math.abs(p[j]),v),1e-12));
- const s=.43*Math.min(w/ext[0],h/ext[1]), mag=m.u.map(v=>Math.hypot(...v)/Math.max(1e-15,info.max_displacement));
+ const points=m.x.map((p,j)=>rot(p.map((z,k)=>z-mid[k]+amp*u[j][k])));
+ const count=points.length,triangles=m.triangles.slice();
+ if(showTool){
+    tool.x.forEach(p=>points.push(rot(p.map((z,k)=>z-mid[k]+step.fraction*tool.motion[k]))));
+    tool.triangles.forEach(t=>triangles.push(t.map(id=>id+count)))
+ }
+ const bounds=tool?all.map(p=>rot(p.map((z,k)=>z-mid[k]))):points;
+ const ext=[0,1].map(j=>bounds.reduce((v,p)=>Math.max(Math.abs(p[j]),v),1e-12));
+ const s=(tool ? .47 : .43)*Math.min(w/ext[0],h/ext[1]), mag=u.map(v=>Math.hypot(...v)/Math.max(1e-15,peak));
  const screen=points.map(p=>[w/2+p[0]*s,h/2-p[1]*s,p[2]]);
  const ramp=[[55,90,146],[66,203,191],[255,193,126]];
- for(const q of m.triangles.map((t,i)=>[t,t.reduce((a,id)=>a+points[id][2],0),i]).sort((x,y)=>y[1]-x[1])){
-    const t=q[0],v=Math.min(1,t.reduce((a,id)=>a+mag[id],0)/3),k=v<.5?0:1,u=2*v-k;
-    const rgb=ramp[k].map((x,j)=>Math.round(x*(1-u)+u*ramp[k+1][j]));
+ const center=showTool?rot(info.probe.target.map((v,j)=>v-mid[j]+(info.probe.radius-step.depth)*info.probe.axis[j])):null;
+ for(const q of triangles.map((t,i)=>[t,t.reduce((a,id)=>a+points[id][2],0),i]).sort((x,y)=>y[1]-x[1])){
+    const t=q[0],rigid=t[0]>=count;
+    let rgb;
+    if(rigid){
+      const normal=[0,1,2].map(j=>(t.reduce((v,id)=>v+points[id][j],0)/3-center[j])/info.probe.radius);
+      if(normal[2]>.02)continue;
+      const light=Math.max(0,-.36*normal[0]+.72*normal[1]-.59*normal[2]);
+      rgb=[154,185,205].map(x=>Math.round(x*(.42+.58*light)+46*light**24))
+    }else{
+      const v=Math.min(1,t.reduce((a,id)=>a+mag[id],0)/3),k=v<.5?0:1,f=2*v-k;
+      rgb=ramp[k].map((x,j)=>Math.round(x*(1-f)+f*ramp[k+1][j]))
+    }
     c.beginPath();t.forEach((id,n)=>{const p=screen[id];if(n)c.lineTo(p[0],p[1]);else c.moveTo(p[0],p[1])});c.closePath();
     c.fillStyle="rgb("+rgb.join(",")+")";c.fill();
-    c.strokeStyle="rgba(11,28,35,.36)";c.lineWidth=.7;c.stroke();
+    c.strokeStyle=rigid?c.fillStyle:"rgba(11,28,35,.36)";c.lineWidth=rigid?1.1:.7;c.stroke();
+    if(rigid)continue;
     if(m.fibers?.length && $("fibers").checked){
       const center=[0,1].map(j=>t.reduce((sum,id)=>sum+screen[id][j],0)/3);
       const half=Math.sqrt(Math.abs((screen[t[1]][0]-screen[t[0]][0])*(screen[t[2]][1]-screen[t[0]][1])-
                      (screen[t[1]][1]-screen[t[0]][1])*(screen[t[2]][0]-screen[t[0]][0])))*.27;
       c.save();c.clip();c.lineWidth=1.65;
       m.fibers.forEach(([base,du],j)=>{
-         const v=rot(base[q[2]].map((p,k)=>p+amp*du[q[2]][k])),s=half/Math.max(1e-12,Math.hypot(...v));
+         const v=rot(frame?frame.fibers[j][q[2]]:base[q[2]].map((p,k)=>p+amp*du[q[2]][k])),s=half/Math.max(1e-12,Math.hypot(...v));
          line(c,center[0]-s*v[0],center[1]+s*v[1],center[0]+s*v[0],center[1]-s*v[1],j?"#f1faff":"#142638")
       });c.restore();
     }
+ }
+ if(tool&&$("contacts").checked){
+    const loads=frame?.loads||tool.loads,limit=Math.max(...loads);
+    loads.forEach((v,id)=>{
+       if(v<=0)return;
+       const [x,y]=screen[id];c.fillStyle="#ffc17e";c.strokeStyle="#16202a";c.lineWidth=1.4;
+       c.beginPath();c.arc(x,y,Math.max(1.3,8*Math.sqrt(v/limit)),0,Math.PI*2);c.fill();c.stroke()
+    });
+    c.fillStyle=color.ink;c.textAlign="left";c.fillText("Peak nodal force  "+fmt(limit)+" "+units.force,3,14)
  }
  if(!$("markerNote").hidden){
     const note="Largest |error| / σ per location. All depths shown. Select a point. ";
@@ -286,8 +488,10 @@ mesh.onclick=e=>{
  for(const h of hits){const t=Math.hypot(h[0]-x,h[1]-y);if(t<d){d=t;p=h[2]}}
  if(p)put("markerNote",p[3]+" / "+p[4]+" · "+title(p[5])+" "+p[6]+" · "+part(p[7])+" · signed error "+fmt(p[2])+" σ");
 };
-$("amplify").oninput=$("case").onchange=$("markers").onchange=$("fibers").onchange=drawModel;
-$("reset").onclick=()=>{yaw=.64;pitch=-.46;$("amplify").value=1;drawModel()};
+$("case").onchange=()=>chooseCase(+$("case").value);
+$("loadStep").oninput=$("contacts").onchange=$("indenter").onchange=$("amplify").oninput=$("markers").onchange=$("fibers").onchange=drawModel;
+$("home").onclick=$("reset").onclick=()=>{yaw=.64;pitch=-.46;$("amplify").value=1;
+ $("indenter").checked=true;$("contacts").checked=false;chooseCase(+$("case").value)};
 function redraw(){
  drawModel();plotSignal();
  if(data.history.length)graph("curve",data.history.map((q,i)=>[i,Math.log10(Math.max(q.best,1e-20))]),"Accepted steps and starts","Objective · log scale",false,true);

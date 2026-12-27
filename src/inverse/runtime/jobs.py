@@ -337,6 +337,11 @@ def ib_open(kwargs):
         dg = data["diagnosis"]
         if "rank" in dg:
             lines.append(f"Local data rank   {dg['rank']} / {len(data['parameters'])}")
+        if data.get("synthetic_source"):
+            lines.insert(0, "Synthetic teaching data")
+        if data.get("angle_check", None) and "groups" in data["angle_check"]:
+            item = data["angle_check"]
+            lines.append(f"Compare {item['angle']:.4g}° and {item['alternative']:.4g}° in View Report.")
         if data["check_rms"] is not None:
             lines.append(f"Held-out RMS   {data['check_rms']:.4g} σ")
         lines.extend(data["warnings"])

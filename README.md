@@ -18,8 +18,10 @@ These are HDAs necessary to run a GUI for polyfem preprocessing and postprocessi
 [**PolyFEM Inverse Biomechanics**](docs/inverse.md) fits regional material properties,
 three-dimensional fiber directions and uncertain loads across static experiments.
 Combine force and pressure readings with registered 2D or 3D motion and strain.
-Start with one of nine editable examples, reserve a load for prediction, and inspect
+Start with one of ten editable examples, reserve a load for prediction, and inspect
 the measured and predicted values in Houdini or in an offline report.
+**Spherical Indentation** combines frictionless contact, a load cell and two image
+views to show how force alone can hide the direction of the fibers.
 
 [**PolyFEM Fields & Flow**](docs/fields.md) runs Laplace / Poisson, diffusion,
 electrostatics, Helmholtz, biharmonic, Stokes, Navier–Stokes and thermoelastic
@@ -57,6 +59,7 @@ some-dir/
 
 ```bash
 hython tests/test_inverse_biomechanics.py
+hython tests/test_inverse_indentation.py
 hython tests/test_polyfem_hda.py     # end-to-end: scene -> json -> sim -> pvd
 hython tests/test_sop_mesh_import.py
 hython tests/test_write_msh_hda.py

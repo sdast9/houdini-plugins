@@ -90,6 +90,9 @@ def ib_geometry(sop, saved):
         if state is not None:
             ib_float_attr(geo, "solution", state["u"])
             ib_float_attr(geo, "reaction", state["reaction"])
+            if case.probe:
+                ib_float_attr(geo, "contact_force", state["contact_force"])
+                ib_probe_attributes(geo, case, state)
             ib_float_attr(geo, "J", state["J"], True)
             ib_float_attr(geo, "deformation_gradient", state["F"], True)
             ib_float_attr(geo, "green_strain", ib_strain(state["F"],"green"), True)
@@ -97,6 +100,40 @@ def ib_geometry(sop, saved):
             ib_detail(geo, "inverse_length_unit", data["model_units"]["length"])
             ib_detail(geo, "inverse_force_unit", data["model_units"]["force"])
         ib_detail(geo, "inverse_case", case.name)
+    except _IB_UI_ERRORS as exc:
+        raise hou.NodeError(str(exc)) from exc
+
+
+def ib_probe_attributes(geo, case, state):
+    p = case.probe
+    ib_detail(geo, "probe_axis", tuple(map(float, p.axis)))
+    ib_detail(geo, "probe_radius", p.radius)
+    if state is not None:
+        ib_detail(geo, "probe_force", tuple(map(float, state["probe_force"])))
+        ib_detail(geo, "probe_compression", float(state["probe_force"] @ p.axis))
+        ib_detail(geo, "probe_depth", float(-state["probe_move"] @ p.axis - p.gap))
+
+
+def ib_probe_geometry(sop):
+    """Exact rigid surface for further use. Never merge these triangles into the tissue."""
+    geo = sop.geometry()
+    try:
+        saved = bool(sop.parent().evalParm("view_results"))
+        _, case, _, state, _, _ = ib_current(sop.parent(), saved)
+        if not case.probe:
+            return
+        p = case.probe
+        u = np.broadcast_to(state["probe_move"] if saved else np.zeros(3), p.points.shape)
+        geo.createPoints(np.ascontiguousarray(p.points+u, dtype=np.float64))
+        geo.createPolygons(p.faces[:, ::-1].tolist())
+        ib_float_attr(geo, "rest", p.points)
+        ib_float_attr(geo, "solution", u)
+        if saved:
+            ib_float_attr(geo, "contact_force", state["tool_force"])
+        ib_detail(geo, "inverse_case", case.name)
+        ib_detail(geo, "inverse_length_unit", case.units.labels["length"])
+        ib_detail(geo, "inverse_force_unit", case.units.labels["force"])
+        ib_probe_attributes(geo, case, state)
     except _IB_UI_ERRORS as exc:
         raise hou.NodeError(str(exc)) from exc
 
@@ -118,8 +155,10 @@ def ib_display_faces(m, node):
 
 
 def ib_display_values(m, attrs, state, faces, owners, mode):
-    if mode == "displacement" or mode == "reaction":
-        v = state["u" if mode == "displacement" else "reaction"]
+    if mode in ("displacement", "reaction", "contact"):
+        if mode == "contact":
+            ib_require("contact_force" in state, "Choose an indentation experiment to show nodal contact forces.")
+        v = state[{"displacement":"u", "reaction":"reaction", "contact":"contact_force"}[mode]]
         return np.linalg.norm(v, axis=1)[faces].mean(axis=1)
     if mode == "regions":
         return attrs["region"][owners]
@@ -181,7 +220,7 @@ def ib_view(sop):
             side_colors = np.tile([.19,.31,.36], (len(m.facets),1))
             for part in case.parts:
                 side_colors[part["ix"]] = {"fixed":[.04,.39,.94], "pressure":[.12,.73,.56],
-                                           "displacement":[1.,.56,.10]}.get(part["kind"],[1.,.31,.06])
+                                           "displacement":[1.,.56,.10], "indentation":[.14,.55,.57]}.get(part["kind"],[1.,.31,.06])
             if m.d == 3:
                 _, ix, j = np.intersect1d(ib_face_keys(faces), ib_face_keys(m.facets), return_indices=True)
                 colors[ix] = side_colors[j]
@@ -192,6 +231,36 @@ def ib_view(sop):
                 points.append(q.reshape(-1,3))
                 colors = np.vstack((colors,side_colors))
         line_colors = []
+        if case.probe and node.evalParm("show_probe"):
+            p = case.probe
+            travel = amp*st["probe_move"] if saved else np.zeros(3)
+            xyz = p.points+travel
+            tris = p.faces
+            if node.evalParm("cutaway"):
+                ax = "xyz".index(node.evalParm("cut_axis"))
+                cut = m.x[:, ax].min()+node.evalParm("cut_fraction")*m.span[ax]
+                tris = tris[xyz[tris, ax].mean(axis=1) <= cut]
+            if len(tris):
+                # Use only visible vertices, so that framing a section frames its exposed edge.
+                ids, remap = np.unique(tris, return_inverse=True)
+                k = sum(len(arr) for arr in points)
+                polygons.append(k+remap.reshape(-1,3)[:,::-1])
+                points.append(xyz[ids])
+                tint = np.tile([.40,.55,.67], (len(tris),1))
+                if saved:
+                    force = np.linalg.norm(st["tool_force"], axis=1)
+                    tint[force[tris].max(axis=1) > 0.] = [1.,.47,.09]
+                colors = np.vstack((colors, tint))
+            center = p.center+travel
+            a = center+p.radius*p.axis
+            tangent = ib_unit(np.cross(np.eye(3)[np.argmin(abs(p.axis))], p.axis), "probe tangent")
+            b = a+.11*p.radius*p.axis
+            arrow = np.array([b+.46*p.radius*p.axis, b, b+.13*p.radius*(p.axis+tangent),
+                              b+.13*p.radius*(p.axis-tangent)])
+            k = sum(len(arr) for arr in points)
+            points.append(arrow)
+            lines.append(k+np.array([[0,1],[1,2],[1,3]]))
+            line_colors.append(np.tile([1.,.59,.16],(3,1)))
         if node.evalParm("show_fibers") and "fiber1" in attrs:
             ii = np.arange(0,len(owners), max(1, math.ceil(len(owners)/4000)))
             corners = y[faces[ii]]
@@ -249,6 +318,11 @@ def ib_view_info(kwargs):
             text = (f"{result['name']}   ·   {result['role']}   ·   J from "
                     f"{result['min_J']:.5g} to {result['max_J']:.5g}\n"
                     "Use output for the specimen and MEASUREMENTS for the readings.")
+            if "probe" in result:
+                p, units = result["probe"], data["model_units"]
+                text = (f"{result['name']}   ·   {result['role']}   ·   {p['depth']:.5g} {units['length']} indentation\n"
+                        f"Force {p['compression']:.5g} {units['force']}   ·   Gap {p['gap']:.4g} {units['length']}   ·   "
+                        f"Minimum J {result['min_J']:.4g}")
         else:
             text = "Setup shows reference positions and boundary assignments."
     except _IB_UI_ERRORS as exc:
@@ -271,6 +345,10 @@ def ib_sample_geometry(sop):
         centers = {}
         for role, indices, op in study.operators[case.name]:
             if op.point:
+                continue
+            if op.kind == "probe_force":
+                rest_tip = case.probe.center-case.probe.radius*case.probe.axis
+                centers[(op.kind, op.rows[0]["region"], op.rows[0]["scope"])] = (rest_tip, state["probe_move"])
                 continue
             if op.kind == "pressure":
                 ix = case.parts[0]["ix"]

@@ -49,6 +49,8 @@ def ib_inputs(study, case, physical, folder):
                 for condition in entries:
                     value = condition["value"]
                     condition["value"] = [ramp(x) for x in value] if isinstance(value, list) else ramp(value)
+    if case.probe:
+        case.probe.export(state, dest, vals[0])
     ib_save(dest/"params.json", state)
     return vals
 
@@ -56,6 +58,8 @@ def ib_inputs(study, case, physical, folder):
 def ib_read_prediction(study, case, physical, folder, vals, file="solution.vtu"):
     m = study.mesh
     data = read_vtu(str(folder/"output"/file))
+    if case.probe:
+        data, tool = case.probe.split(data, vals[0])
     xyz, order = np.unique(m.x, axis=0, return_index=True)
     loc, first, inv = np.unique(data["points"], axis=0, return_index=True, return_inverse=True)
     inv = inv.ravel()
@@ -93,23 +97,33 @@ def ib_read_prediction(study, case, physical, folder, vals, file="solution.vtu")
     j = np.linalg.det(f)
     if not np.isfinite(j).all() or j.min() <= 1.e-8:
         raise IBSolveError(f"{case.name} has a collapsed or inverted element (minimum J {j.min():g}).")
+    contact = vector("contact_forces") if case.probe else None
+    extra = (case.probe.verify(case, vals[0], u, contact, tool, study.settings["equilibrium"],
+                               unloaded=not any(np.any(v) for v in vals))
+             if case.probe else {})
     reaction, balance = case.reactions(u, elastic, vals, study.settings["equilibrium"],
                                        vector("pressure_forces") if case.follow else None,
-                                       study.materials.stress_scale(physical))
+                                       study.materials.stress_scale(physical), contact)
     return dict(u=u, F=f, jacobian=j, reaction=reaction, balance=balance,
-                amplitude=physical.get(case.name+".load", case.amplitude))
+                amplitude=physical.get(case.name+".load", case.amplitude), **extra)
 
 
-def ib_read_ramp(study, case, physical, folder, vals, cancel=None):
+def ib_read_ramp(study, case, physical, folder, vals, cancel=None, preview=False):
     """Admit only a complete load path. Check the actual equilibrium at every applied fraction."""
     output = folder/"output"
     steps = study.settings["load_steps"]
     collection = output/"solution.pvd"
-    frames = ET.parse(collection).findall("./Collection/DataSet")
-    if len(frames) != steps+1:
+    datasets = ET.parse(collection).findall("./Collection/DataSet")
+    if len(datasets) != steps+1:
         raise IBSolveError(f"{case.name} missing equilibrium steps in the PVD collection.")
-    checks = []
-    for i, item in enumerate(frames):
+    checks, frames = [], []
+    if preview and case.probe and len(study.mesh.facets) <= 30000:
+        # Bound preview data independently of the number of increments. Always use actual solved states.
+        budget = min(24, 120000//(len(study.mesh.facets)+study.mesh.n))
+        keep = set(np.linspace(0, steps, min(steps+1, budget), dtype=int)) if budget >= 2 else set()
+    else:
+        keep = set()
+    for i, item in enumerate(datasets):
         if cancel is not None and cancel.exists():
             raise IBStopped("Cancelled while checking the load increments.")
         fraction = i/steps
@@ -120,16 +134,21 @@ def ib_read_ramp(study, case, physical, folder, vals, cancel=None):
             state = ib_read_prediction(study, case, physical, folder, [fraction*v for v in vals], f"step_{i}.vtu")
         except IBSolveError as exc:
             raise IBSolveError(f"Load increment {i}/{steps}. {exc}") from exc
+        if i in keep and i != steps:
+            frames.append((i, state["u"], state["contact_force"]))
         checks.append(dict(case=case.name, increment=i, fraction=fraction, force_balance=state["balance"],
                            min_J=float(state["jacobian"].min()), max_J=float(state["jacobian"].max()),
-                           max_displacement=float(np.linalg.norm(state["u"], axis=1).max())))
+                           max_displacement=float(np.linalg.norm(state["u"], axis=1).max()),
+                           **state.get("contact", {})))
     state["increments"] = checks
+    if frames:
+        state["preview_path"] = frames
     shutil.copyfile(output/f"step_{steps}.vtu", output/"solution.vtu")
     shutil.copyfile(collection, output/"load_path.pvd")
     return state
 
 
-def ib_solve(study, case, physical, folder, binary, cancel=None):
+def ib_solve(study, case, physical, folder, binary, cancel=None, preview=False):
     vals = ib_inputs(study, case, physical, folder)
     threads = str(study.settings["threads"])
     args = [str(binary), "-j", "params.json", "--max_threads", threads, "-o", "../output/"]
@@ -165,7 +184,7 @@ def ib_solve(study, case, physical, folder, binary, cancel=None):
         raise IBSolveError(f"{case.name} solver exited {proc.returncode}. " + " ".join(lines[-2:])[-420:])
     try:
         if study.settings["load_steps"] > 1:
-            return ib_read_ramp(study, case, physical, folder, vals, cancel)
+            return ib_read_ramp(study, case, physical, folder, vals, cancel, preview)
         return ib_read_prediction(study, case, physical, folder, vals)
     except (OSError, KeyError, IndexError, ValueError, FloatingPointError, ET.ParseError) as exc:
         raise IBSolveError(f"{case.name} could not read the exported state. {exc}") from exc

@@ -287,3 +287,21 @@ def ib_refine(mesh):
     arrays.update(skin=faces[:, split].reshape(-1, mesh.d), tags=np.repeat(mesh.groups, len(split)),
                   strict_skin=np.array([1]))
     return arrays
+
+
+def ib_pad(n, size):
+    """A square tissue pad half as thick as it is wide, graded toward the top center."""
+    ib_require(4 <= n <= 48 and n % 2 == 0, "Choose an even number of pad divisions from 4 to 48.")
+    half = n//2
+    ijk = np.indices((n+1, n+1, half+1)).reshape(3, -1).T
+    x = ijk/half - 1.
+    points = size*.5*(1. + np.sinh(1.8*x)/np.sinh(1.8))
+    starts = np.flatnonzero((ijk < [n, n, half]).all(1))
+    # Alternate complementary five-tet patterns for conforming, mirror-symmetric faces.
+    flip = (ijk[starts].sum(1)+half+1) % 2
+    stride = np.array([(n+1)*(half+1), half+1, 1])
+    corners = np.indices((2, 2, 2)).reshape(3, -1).T
+    seed = np.array([[0, 3, 5, 6], [1, 0, 3, 5], [2, 0, 3, 6], [4, 0, 5, 6], [7, 3, 5, 6]])
+    local = (corners @ stride)[np.where(flip[:, None, None], 7-seed, seed)]
+    cells = (starts[:, None, None]+local).reshape(-1, 4)
+    return dict(points=points, cells=cells, bodies=np.ones(len(cells), dtype=int))

@@ -5,6 +5,7 @@ PARTS = [
     ("vtu_parser", ("common", "vtu_parser.py")),
     ("protocol", ("inverse", "runtime", "protocol.py")),
     ("geometry", ("inverse", "runtime", "geometry.py")),
+    ("indentation", ("inverse", "runtime", "indentation.py")),
     ("mechanics", ("inverse", "runtime", "mechanics.py")),
     ("sensors", ("inverse", "runtime", "sensors.py")),
     ("study", ("inverse", "runtime", "study.py")),
