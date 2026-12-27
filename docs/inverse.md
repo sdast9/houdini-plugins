@@ -73,6 +73,10 @@ Supported primary controls are total force, traction, displacement, follower pre
 
 **Fixed Regions** is a comma-separated list of fully fixed regions. Leave it empty if other conditions supply all needed constraints. Use **Additional Conditions** for other supports or loads. A case name of `*` applies the condition across all experiments. For a moving grip lock only the axes whose motion is actually prescribed. A stretch with no transverse slip differs from one with free transverse motion.
 
+**Load Increments** on **Solver** controls how each case reaches its endpoint. The default of 1 applies the prescribed load in a single static solve. For a difficult nonlinear problem try 4, then compare with 8. With 2–128 increments, PolyFEM starts at rest and scales all prescribed forces, tractions, pressures and motions together from 0 to 100%. It uses the preceding equilibrium as the starting point for each step. The worker checks the rest frame and every increment. Only final measurements enter the fit. The fraction is a load multiplier, not elapsed time. One case still uses one solver call, with a single timeout covering all its increments. More steps can require more time and storage.
+
+**Try signed pressure.** Load **Pressurized Wall** and select **Predict from Fixed Values**. Remove the measurement channels and unknowns and turn off the mesh check. Use 24 sectors, 2 layers and 4 axial divisions, with the original radii (4 and 5 mm) and length (12 mm). Set HGO E to 100 kPa, ν to 0.35, k₁ to 60 kPa, k₂ to 3 and paired fibers to ±35°. Keep the lower end fixed and constrain Z on the upper end. Apply −2, 0 and +2 kPa to the bore (`tag:10`) as three separate experiments, with **Load Increments** at 4. Look for contraction, the original shape and expansion. On this 1,152-tetrahedron example, the direct negative pressure solve can stall. Check the displacement and minimum J at each fraction and compare the two step counts. Agreement alone cannot rule out buckling or establish stability.
+
 A load series expands one control into many independent cases. Supply `case` and `value` on every active row. Optional overrides are `kind,region,support,lock,dx,dy,dz,unit,role,weight,enabled,note`. The following series prescribes travel in millimeters. The second case stays outside fitting.
 
 ```csv
@@ -88,6 +92,8 @@ For **Tracked Boundary Motion** or **Nodal Forces** also choose a CSV with `poin
 Use **Single Reading**, **Paste a Table**, **CSV / TSV File** or a tracking SOP. Every active data channel has its own name, case, source, default units, uncertainty, weight, role, frame and quantity. Row entries override defaults. Use UTF-8 text, a comma or tab delimiter, decimal points and one header. **Map Columns** previews the first three records and writes only the mapping on the HDA. Pick a destination for every header. You can skip unwanted columns explicitly. In the text field, `Test=case, Load X=fx, Notes=-` has the same effect. Quote an entire mapping pair that contains a comma.
 
 Choose either a **long** record with `value` and a quantity, or a **wide** record with named components. Empty components are missing measurements. Zeroes are observations. A completely missing reading should be excluded with `enabled=0`. Values must be finite and uncertainties and weights positive. A long table can combine records in multiple units.
+
+If a table includes a `case` or `role` column, fill it on each enabled row. Omit that column to use the channel default. A blank position in tracked data cannot stand in for a missing marker. Disable the row or explicitly select a region for an average. Keep trailing tabs for empty fields in TSV. Use component overrides such as `sigma_ux` with the matching wide column. For long records use `sigma`, `unit` and `weight`.
 
 ```csv
 case,kind,scope,region,component,value,unit,sigma
@@ -124,7 +130,7 @@ stretch,M2,6.5,2.0,7.6,0.42,-0.04,,mm,0.01
 | `shear` | `tensor` uses the off-diagonal component. `engineering` doubles it |
 | `pressure,contact_pressure,distance,extension,gauge,jacobian,volume,volume_change,volume_ratio,cavity_volume,area,area_change,area_ratio` | Scalar columns use the corresponding measurement operation |
 
-**Model units.** Choose length, force and stress on **Mesh**. The HDA converts total forces consistently with stress times area. For example, 1 kPa acting over 1 mm² is 0.001 N. Blank or `model` units mean the selected model unit. Supported inputs include metric lengths and forces, Pa through GPa, mmHg, cmH2O, bar, N/mm², N·mm, mL and powers of length. A strain of `5` in `%` is 0.05 internally. A strain of `5` in `1` means five. Supply uncertainty with the same scale. A pressure sensor and an image channel should normally use different uncertainties.
+**Model units.** Choose length, force and stress on **Mesh**. The HDA converts total forces consistently with stress times area. For example, 1 kPa acting over 1 mm² is 0.001 N. Blank or `model` units mean the selected model unit. Supported inputs include metric lengths and forces, mPa through GPa, mmHg, cmH2O, bar, N/mm², N·mm, mL and powers of length. Preserve unit capitalization. For example, `mPa` is a millipascal and `MPa` is a megapascal. Similarly `mN` and `MN` differ by a factor of a billion. A strain of `5` in `%` is 0.05 internally. A strain of `5` in `1` means five. Supply uncertainty with the same scale. A pressure sensor and an image channel should normally use different uncertainties.
 
 ## Register 2D and 3D image tracking
 
@@ -168,7 +174,7 @@ Projected image strain models an orthographic planar measurement. A rigid rotati
 | `distance`, `extension`, `gauge` | Distance between two deformed material points, change in distance or fractional change. Place opposite landmarks across a bore to track diameter |
 | `volume`, `volume_change`, `volume_ratio` | Current tissue volume, change from reference, or current divided by reference. In 2D use area times the supplied fixed thickness |
 | `area`, `area_change`, `area_ratio` | Current selected boundary area, change or ratio. In 2D this uses edge length times thickness |
-| `cavity_volume` | Current enclosed volume of an entire closed, watertight skin. An open tube needs a different measurement, such as diameter |
+| `cavity_volume` | Current enclosed volume of a single closed, connected, watertight skin. Select just the cavity boundary. Combining inner and outer skins or separate cavities is rejected. An open tube needs a different measurement, such as diameter |
 
 Reaction recovery includes the contributions of external loads at constrained nodes. Select the complete physical grip. Adjacent regions sharing grip nodes can count the same nodal reactions twice if you sum their results. Check that the measured direction is constrained. A 2D moment must be normal to the plane.
 
@@ -226,7 +232,7 @@ The report shows signed error and **RMS / σ** based on ordinary standardized re
 
 **Profile Unknown** fixes one parameter across its interval and refits the rest. A flat valley, a boundary minimum or another good solution can matter more than a local SD. **Noise Refits** simulates training data around the fitted predictions using the supplied Gaussian SDs and correlations. Each draw starts at the nominal solution. The report summarizes successful draws with sample SD and 10th, 50th and 90th percentiles. Check failed draws and bound hits. These are exploratory conditional estimates. They do not include model bias or demonstrate a unique solution.
 
-**Mesh Check** holds fitted values fixed and compares predictions to a finer mesh in measurement units and SDs. **Subdivide Elements** preserves the polygonal geometry. **Rebuild Tube** doubles sectors, radial layers and axial resolution, changing the approximation of the curved wall. Differences above the measurement error merit a new fit on a finer mesh. Use more resolutions and test the inferred parameters themselves before claiming mesh convergence.
+**Mesh Check** holds fitted values fixed and compares predictions to a finer mesh in measurement units and SDs. **Subdivide Elements** preserves the polygonal geometry and checks that selections transfer to the same child elements and facets. If the check fails, define a mesh-aligned region using body IDs or facet tags. Rebuilding a tube requires stable regions instead of box selections. **Rebuild Tube** doubles sectors, radial layers and axial resolution, changing the approximation of the curved wall. Differences above the measurement error merit a new fit on a finer mesh. Use more resolutions and test the inferred parameters themselves before claiming mesh convergence.
 
 ### An example of a convincing fit that still needs work
 
@@ -255,11 +261,11 @@ For background on how geometry and load paths shape an identification problem, s
 
 ## Results, recovery and reuse
 
-Each **Run Background** snapshots the input into a new numbered working folder. **Refresh** checks progress. **Stop** requests cancellation and retains the best available checkpoint. **Restart from Best** starts a fresh search from those coefficients, requiring a compatible unchanged study and the same solver digest. To change settings, enter the best values in a copy and launch a new run. The search budget includes finite differences, sensitivity, profiles and noise refits. Final replay, initial predictions and mesh checks can require up to three more forward solves per case. A larger number of independent unknowns can be expensive.
+Each **Run Background** snapshots the input into a new numbered working folder. **Refresh** checks progress. **Stop** requests cancellation and retains the best available checkpoint. **Restart from Best** starts a new search from those coefficients using the same solver binary. You can adjust **Search Solve Budget**, **Iterations per Start** and **Seconds per Solve**. For example, when the budget runs out, increase it before pressing **Restart from Best**. The best estimate could still be the starting point. All measurements, bounds, load increments and other study settings must match. For a different problem, enter the starting values in a copy and launch a new run. To open the old results on the node, restore its original settings. The search budget includes finite differences, sensitivity, profiles and noise refits. Final replay, initial predictions and mesh checks can require up to three more forward solves per case. A larger number of independent unknowns can be expensive.
 
 - **Open Results** checks the saved result and current study. Select an experiment under **Results**. View the predictions and fiber field, vary the display scale, or inspect a cutaway. Display exaggeration leaves all reported physical data unchanged.
 - **Review Measurements** filters scalar rows by case, channel and role. **Extract Measurement Points** exposes the selected experiment through `MEASUREMENTS` with `observed`, `predicted`, `sigma`, `error`, `standardized_error`, `role`, `channel`, `rest` and `rest_end` among its attributes. A regional point marks a representative location, not a new pointwise reading.
-- **View Report** opens local HTML. Rotate the preview, change the load case, toggle markers and fiber directions and compare like quantities. Dense previews can be sampled. The CSVs are the complete record.
+- **View Report** opens local HTML. Rotate the preview, change the load case, toggle markers and fiber directions and compare like quantities. Filter measurements by experiment, quantity and training or held-out status. The preview samples up to 12,000 readings across measurement groups, including the largest absolute standardized error from each retained group. The full CSVs include all readings.
 - **Read PVD** opens the selected case using the separately installed Read PVD 1.0 asset. **Apply Fitted Values** copies the result to supported material and individual experiment controls in a single undo step. External load tables remain unchanged. Transfer fitted series loads explicitly into a copy of the table.
 
 | Run folder file | Purpose |
@@ -268,6 +274,7 @@ Each **Run Background** snapshots the input into a new numbered working folder. 
 | `status.json`, `worker.log`, `evaluations.jsonl` | State, forward failures and trial history |
 | `checkpoint.json`, `history.csv`, `frozen.json` | Latest accepted best, search history and parameter values fixed before final predictions |
 | `results.json`, `report.html` | Summary, warnings and offline exploration |
+| `increments.csv`, `best/case_001/output/load_path.pvd` | With multiple increments, review the equilibrium checks, minimum and maximum J and peak displacement by load fraction. The PVD includes the full path for that case. The ordinary solution files keep the endpoint |
 | `parameters.csv`, `measurements.csv`, `groups.csv` | Estimated values, per-scalar errors and grouped accuracy in physical units |
 | `sensitivity.csv`, `sensitivity.npz` | Per-channel contributions, whitened and physical derivatives, row indices and parameter order |
 | `profile.csv`, `noise_refits.csv`, `noise_summary.csv`, `mesh_check.csv` | Optional diagnostics, available when the corresponding calculation succeeds |
@@ -280,5 +287,5 @@ Each **Run Background** snapshots the input into a new numbered working folder. 
 
 - P1 solid mechanics with independent static loads. The reference shape, geometry scale, constraints and camera mapping are assumed known. A living specimen with residual stress or a loaded reference may require a separate prestress or unloaded-shape analysis.
 - There is no history-dependent viscoelastic fit, dynamic time integration, sliding contact inference, coupled fluid solve, raw-image tracking or automated registration. Use a different model if any of these processes dominates the test.
-- Check that the deformed mesh and boundary motion are physical. The worker checks node and cell associations, finite output, positive deformation Jacobians, force balance and follower pressure export. These checks cannot certify the chosen law, effective boundary conditions or mesh resolution. Nearly incompressible first-order displacement elements can be overly stiff.
+- Check that the deformed mesh and boundary motion are physical. The worker checks node and cell associations, finite output, positive deformation Jacobians, force balance and follower pressure export. For a completely unloaded, stress-free rest state with zero motion, the balance test allows machine roundoff relative to reference stress and geometry. Nonzero loads retain the relative force checks. These checks cannot certify the chosen law, effective boundary conditions or mesh resolution. Nearly incompressible first-order displacement elements can be overly stiff.
 - Revisit units, signs, local measurements, independent holds, mesh sensitivity, starting points and parameter bounds before interpreting coefficients. A plausible animation, small residual or full local rank alone cannot establish material uniqueness or clinical validity.

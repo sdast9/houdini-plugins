@@ -47,7 +47,7 @@ class IBStudy:
                        "Use a nonlinear law for follower pressure. A fixed-direction traction works with linear elasticity.")
         self.settings = dict(mode="fit", loss="soft_l1", threshold=2., balance="channel", starts=1,
                              iterations=16, seed=17, fd=.0005, tolerance=1.e-5, timeout=180.,
-                             limit=600, equilibrium=1.e-5, threads=1, profile=0, steps=7, noise_runs=0)
+                             limit=600, equilibrium=1.e-5, threads=1, profile=0, steps=7, noise_runs=0, load_steps=1)
         self.settings.update(spec.get("settings", {}))
         o = self.settings
         ib_require(o.get("refine", "off") in ("off", "split", "tube"), "Unknown refinement method.")
@@ -68,7 +68,7 @@ class IBStudy:
             o[name] = ib_number(o[name], name, positive=True)
         for name, lo, hi in (("starts", 1, 1000), ("iterations", 1, 10000), ("limit", 1, 10000000),
                              ("seed", 0, 2**32-1), ("threads", 1, 64), ("profile", 0, 1000), ("steps", 3, 101),
-                             ("noise_runs", 0, 10000)):
+                             ("noise_runs", 0, 10000), ("load_steps", 1, 128)):
             val = ib_number(o[name], name)
             ib_require(val.is_integer() and lo <= val <= hi, f"{name} must be between {lo} and {hi}.")
             o[name] = int(val)
@@ -90,7 +90,7 @@ class IBStudy:
         self.located = dict(zip(points, self.mesh.locate(list(points)))) if points else {}
         groups, by_channel = {}, {}
         for i, row in enumerate(self.rows):
-            key = tuple(row[k] for k in ("case", "role", "kind", "component", "region", "frame", "scope", "shear"))
+            key = tuple(row[k] for k in ("case", "role", "kind", "component", "region", "frame", "scope", "shear", "channel"))
             groups.setdefault(key, []).append(i)
             group = (row["case"], row["role"], row["channel"])
             by_channel[group] = by_channel.get(group, 0)+1
@@ -113,11 +113,14 @@ class IBStudy:
                 if op.point:
                     prescribed |= abs(op.bary) < 1.e-10
                 moving = op.case.kind in ("displacement", "tracked") and op.case.name+".load" in self.parameters.active
-                if np.all(prescribed) and not moving:
+                prescribed = prescribed.all(axis=1) if op.point else np.asarray(prescribed.all())
+                if moving:
+                    prescribed = prescribed & ~op.imposed_motion()
+                if np.all(prescribed):
                     ib_require(o["mode"] == "forward", f"{r['channel']} measures prescribed coordinates. "
                                "Use a reaction, an interior displacement or a free component for fitting.")
-                elif op.point and np.any(prescribed.all(axis=1)) and not moving:
-                    self.warnings.append(f"{int(prescribed.all(axis=1).sum())} {r['channel']} {op.comp} values "
+                elif op.point and np.any(prescribed):
+                    self.warnings.append(f"{int(prescribed.sum())} {r['channel']} {op.comp} values "
                                          "are prescribed. They cannot identify the material.")
         self.fit = np.array([r["role"] == "fit" for r in self.rows], dtype=bool)
         self.noise = IBNoise([r for r in self.rows if r["role"] == "fit"])
@@ -125,6 +128,11 @@ class IBStudy:
             self.warnings.append("Shared error was selected but no group contains two matching fitted readings.")
         self.training = [c for c in self.cases if any(k == "fit" for k, ix, op in self.operators[c.name])]
         ib_require(self.training or o["mode"] == "forward", "Need observations designated Fit.")
+        if o["mode"] == "sensitivity":
+            q = self.parameters.start
+            sides = np.count_nonzero(np.minimum(q, 1-q) >= .99*o["fd"])
+            needed = (1 + self.parameters.count + sides)*len(self.training)
+            ib_require(o["limit"] >= needed, f"Increase the solve budget to at least {needed} for sensitivity.")
         self.y = np.array([r["observed"] for r in self.rows])
         self.sd = np.array([r["sigma"] for r in self.rows])
         self.weights = np.array([self.by_name[r["case"]].weight*r["weight"]/
@@ -137,9 +145,9 @@ class IBStudy:
                                  "Adjacent element values are weighted by reference volume.")
         if skipped:
             self.warnings.append(f"{skipped} disabled samples were excluded.")
-        if self.fit.sum() < self.parameters.count:
+        if o["mode"] != "forward" and self.fit.sum() < self.parameters.count:
             self.warnings.append("Fewer observations than unknowns. The data cannot constrain all parameters.")
-        if not any(c.role == "check" for c in self.cases):
+        if o["mode"] != "forward" and not any(c.role == "check" for c in self.cases):
             self.warnings.append("No independent load is held out. Reserve a case to test prediction.")
         if any(c.follow for c in self.cases):
             self.warnings.append("Positive pressure compresses the solid. Follower loads use residual backtracking.")
@@ -179,12 +187,15 @@ class IBStudy:
                          " / ".join(f"{p['region']} ({len(p['ix'])} facets)" for p in case.parts))
         if len(self.cases) > 20:
             lines.append(f"and {len(self.cases)-20} more cases")
+        if self.settings["load_steps"] > 1:
+            lines.append(f"{self.settings['load_steps']} quasistatic increments per call. Only final states enter the data fit.")
         if self.noise.blocks:
             lines.append(f"{len(self.noise.blocks)} correlated training groups")
         if self.settings["noise_runs"]:
             lines.append(f"{self.settings['noise_runs']} requested noise refits within the search budget")
         if self.parameters.count:
-            lines.append("Varying   " + ", ".join(self.parameters.names))
+            title = "Specified" if self.settings["mode"] == "forward" else "Varying"
+            lines.append(title+"   " + ", ".join(self.parameters.names))
         if self.settings.get("refine", "off") != "off":
             lines.append(f"Mesh check   {len(m.c)*2**m.d:,} elements after fitting")
         lines.extend("• "+w for w in self.warnings)

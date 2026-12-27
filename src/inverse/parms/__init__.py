@@ -136,8 +136,9 @@ def mesh_tab():
     for key, label, default, lo in (("sectors", "Around", 12, 6), ("layers", "Through Wall", 1, 1),
                                    ("rings", "Along Axis", 2, 1)):
         _add(t, integer("tube_"+key, label, default, lo, 48, "Tube subdivisions. Axis runs along Z."), tube)
-    _add(t, _info("tube_notes", "Surfaces", "tag:10 bore   ·   tag:20 outside   ·   zmin / zmax ends\n"
-                 "Each radial layer has its own body ID, starting at 1.", "2-3", _REGION), tube)
+    _add(t, _info("tube_notes", "Surfaces", "Bore tag:10   ·   Outer wall tag:20\n"
+                 "Use zmin and zmax for the two ends.\n"
+                 "Layer IDs start at 1 at the bore.", "3-4", _REGION), tube)
     _add(t, path("msh_file", "Gmsh File", "Linear triangles in XY or tetrahedra. Physical groups become tags."),
          only("mesh_source", "msh"))
     _add(t, sop("source_sop", "Source SOP", "Use Tet Conform or flat XY triangles. Coordinates are SOP-local."),
@@ -249,7 +250,7 @@ def _condition_controls(m, prefix):
 
 def cases_tab():
     t = _tab("cases_tab", "Experiments")
-    _add(t, _info("case_note", "Load Steps", "Each load starts from the same rest shape.\n"
+    _add(t, _info("case_note", "Independent Cases", "Each load starts from the same rest shape.\n"
           "To predict force, prescribe grip travel.", "2-4",
           "Static snapshots cannot represent loading history or viscoelastic hysteresis."))
     a = multi("experiments", "Load Cases", "case", "Independent static experiments on the same specimen.")
@@ -343,9 +344,9 @@ def data_tab():
 
 def registration_tab():
     t = _tab("registration_tab", "Registration")
-    _add(t, _info("frame_notes", "Coordinates", "Use x,y,z in the registered rest mesh or i,j,k in an image frame.\n"
-          "Pixel (0,0,0) is at Origin. V can point down an image. W = U × V.\n"
-          "du and dv are measured components. No missing depth component is assumed.", "3-5",
+    _add(t, _info("frame_notes", "Coordinates", "Rest mesh x,y,z   ·   Image i,j,k\n"
+          "Index (0,0,0) is at Origin. W = U × V.\n"
+          "Use du,dv for in-plane motion only.", "3-5",
           "Supply existing tracks or strains. Use registered reference coordinates and compatible strain definitions."))
     m = multi("frames", "Image / Gauge Frames", "frame", "Shared by channels. Each frame has a calibrated origin and basis.", 0)
     for p in (_text("frame_name#", "Frame Name", "camera", "Use this exact name on Data."),
@@ -398,7 +399,10 @@ def advanced_tab():
     t = _tab("advanced_tab", "Solver")
     _add(t, integer("limit", "Search Solve Budget", 600, 1, 3000, "Maximum solver calls for search, sensitivities, profiling and noise refits. "
                     "Final replays can add up to three solves per case."))
-    _add(t, _number("timeout", "Seconds per Solve", 180., "Terminate an individual forward solve after this duration.", 1,3600))
+    _add(t, integer("load_steps", "Load Increments", 1, 1, 16, "One applies each load directly. Try 4 for a difficult "
+                    "nonlinear equilibrium. Each case ramps all forces, pressures and motions together from rest. "
+                    "Checks every increment and compares the final state with the data. Increases time and disk use."))
+    _add(t, _number("timeout", "Seconds per Solve", 180., "Time limit for one solver call, including all increments.", 1,3600))
     _add(t, integer("threads", "Threads per Solve", 1, 1, 16, "Single-threaded evaluation is the reproducible default."))
     _add(t, _number("fd", "Difference Step", .0005, "Fraction of the normalized bound interval. Check sensitivity to solver noise.", .00001,.01))
     _add(t, _number("tolerance", "Fit Tolerance", 1.e-5, "Projected gradient and normalized step stopping test.", 1.e-8,.001))
@@ -414,9 +418,9 @@ def advanced_tab():
     _add(t, integer("steps", "Profile Samples", 7, 3, 41, "The fitted point is also included."),
          "{ profile == 0 } { mode != fit }")
     _add(t, path("worker_python", "Worker Python", "Optional Python 3.10+ with NumPy. Blank uses the Houdini hython executable."))
-    _add(t, _info("numerical_note", "Scope", "Independent static loads on P1 triangles or tetrahedra. "
-          "Check registration, equilibrium, material assumptions and mesh sensitivity.\n"
-          "Full sensitivity rank is a local check. It cannot prove uniqueness.", "3-5", "See Help for scientific limits."))
+    _add(t, _info("numerical_note", "Scope", "Load stalls? Try 4 increments.\n"
+          "Check units, supports and mesh density.\n"
+          "Full rank cannot prove uniqueness.", "3-5", "See Help for scientific limits."))
     return t
 
 
@@ -447,10 +451,11 @@ def result_tab():
                     "Create a linked Geometry object. Inspect one point per scalar in the Geometry Spreadsheet. "
                     "Regions use their weighted centroids. Gauges use their first endpoint."))
     _add(t, _button("restart", "Restart from Best", "ib_restart",
-                    "Recheck inputs and launch a fresh search from the best accepted point of a matching earlier run."))
+                    "Start a new run using the best accepted values. Only the search solve budget, "
+                    "iterations per start and seconds per solve can change."))
     _add(t, hou.StringParmTemplate("run_path", "Saved Run", 1, string_type=hou.stringParmType.FileReference,
               file_type=hou.fileType.Directory, help="Folder of a completed or interrupted run. Use its matching study."))
-    _add(t, _info("view_summary", "View", "The clean volume mesh is available on the output SOP.", "2-5",
+    _add(t, _info("view_summary", "View", "The output SOP has the clean mesh.", "2-5",
                   "Current view, field range and case."))
     return t
 

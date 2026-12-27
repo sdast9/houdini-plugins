@@ -18,7 +18,7 @@ _IB_FIELDS = {
     "region": ("regions", ("name", "rmin", "rmax")),
 }
 _IB_OPTIONS = ("mode", "loss", "threshold", "balance", "starts", "iterations", "seed", "fd",
-               "tolerance", "timeout", "limit", "equilibrium", "threads", "profile", "steps", "refine", "noise_runs")
+               "tolerance", "timeout", "limit", "equilibrium", "threads", "profile", "steps", "refine", "noise_runs", "load_steps")
 _IB_TUBE = ("sectors", "layers", "rings", "inner", "outer", "length")
 
 
@@ -94,7 +94,7 @@ class IBCapture:
             text = self.tables[path]
         else:
             text = row["table"]
-        return ib_table(text, row["name"], row.get("map", ""))
+        return ib_table(text, row["name"], row.get("map", ""), nodal=kind=="nodal boundary")
 
     def load_mesh(self):
         node, get = self.node, self.node.evalParm
@@ -248,6 +248,9 @@ class IBCapture:
                     regions=[dict(name=r["name"], min=r["rmin"], max=r["rmax"]) for r in ib_form(node, "region")],
                     materials=self.materials(arrays), cases=self.cases(), channels=self.channels(),
                     frames=list(ib_form(node, "frame")), variables=[], links=list(ib_form(node, "link")))
+        # Keep direct solves byte-compatible with snapshots written before load ramps.
+        if spec["settings"]["load_steps"] == 1:
+            del spec["settings"]["load_steps"]
         spec["units"]["thickness"] = node.evalParm("thickness")
         if tube is not None:
             spec["tube"] = tube

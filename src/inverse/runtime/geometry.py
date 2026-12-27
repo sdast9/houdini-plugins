@@ -25,6 +25,35 @@ def ib_face_keys(rows):
     return a.view(np.dtype((np.void, a.shape[1] * a.itemsize))).ravel()
 
 
+def ib_facet_components(faces, count, per_cell, *, closed=False):
+    """Return labels of elements joined by full facets, checking consistent orientation."""
+    _, idx, inverse, counts = np.unique(ib_face_keys(faces), return_index=True,
+                                        return_inverse=True, return_counts=True)
+    if closed:
+        ib_require(np.all(counts == 2), "Enclosed volume needs an entire closed, watertight surface.")
+    ib_require(max(counts) <= 2, "Non-manifold mesh. Repair facets shared by three or more cells.")
+    first = idx[inverse.ravel()]
+    second = np.flatnonzero(first != np.arange(len(faces)))
+    first = first[second]
+    if faces.shape[1] > 1:
+        parity = faces[:, 0] > faces[:, 1]
+        if faces.shape[1] == 3:
+            parity ^= (faces[:, 0] > faces[:, 2]) ^ (faces[:, 1] > faces[:, 2])
+        ib_require(np.all(parity[first] != parity[second]),
+                   "Adjacent elements overlap or fold across a shared facet. Repair the reference mesh.")
+    parent = np.arange(count)
+    a, b = first//per_cell, second//per_cell
+    while len(a):
+        high = np.maximum(a, b)
+        np.minimum.at(parent, high, np.minimum(a, b))
+        while np.any(parent != parent[parent]):
+            parent = parent[parent]
+        a, b = parent[a], parent[b]
+        active = a != b
+        a, b = a[active], b[active]
+    return np.sort(idx[counts == 1]), parent
+
+
 class IBMesh:
     def __init__(self, arrays, regions=(), thickness=1.):
         x = self.x = np.asarray(arrays["points"], dtype=np.float64)
@@ -62,9 +91,11 @@ class IBMesh:
         pattern = ((0, 1), (1, 2), (2, 0)) if d == 2 else (
             (0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3))
         faces = c[:, np.array(pattern)].reshape(-1, d)
-        _, idx, counts = np.unique(ib_face_keys(faces), return_index=True, return_counts=True)
-        ib_require(max(counts) <= 2, "Non-manifold mesh. Repair facets shared by three or more cells.")
-        idx = np.sort(idx[counts == 1])
+        idx, labels = ib_facet_components(faces, len(c), d+1)
+        self.components = np.empty(len(x), dtype=int)
+        self.components[c] = c[labels, :1]
+        ib_require(np.all(self.components[c] == c[labels, :1]),
+                   "Solid components touch only at a node or edge. Join full facets or separate the meshes.")
         self.facets = faces[idx]
         self.owner = idx // (d+1)
         self.normals = ib_normals(x, self.facets, d) * self.thickness
@@ -81,6 +112,10 @@ class IBMesh:
             self.groups[i] = arrays["tags"][j]
             if "strict_skin" in arrays:
                 ib_require(len(i) == len(skin), "Sideset file contains a non-exterior or unrecognized facet.")
+            if "parent_edges" in arrays:
+                ib_require(len(i) == len(self.facets), "Missing boundary facets after subdivision.")
+                self.parent_facets = np.empty(len(i), dtype=int)
+                self.parent_facets[i] = j//(2**(d-1))
         self.regions = {}
         for r in regions:
             key = ib_name(r["name"], "Region").lower()
@@ -129,11 +164,11 @@ class IBMesh:
         return ids
 
     def gradients(self, u):
-        y = self.x + u
+        # Form I + grad(u) to avoid losing small motion on translated meshes.
         d = self.d
-        edges = y[self.c[:, 1:], :d]-y[self.c[:, :1], :d]
+        edges = u[self.c[:, 1:], :d]-u[self.c[:, :1], :d]
         f = np.broadcast_to(np.eye(3), (len(self.c), 3, 3)).copy()
-        f[:, :d, :d] = np.swapaxes(self.inverses @ edges, 1, 2)
+        f[:, :d, :d] += np.swapaxes(self.inverses @ edges, 1, 2)
         return f
 
     def _tree(self):

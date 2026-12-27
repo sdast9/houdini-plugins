@@ -27,7 +27,7 @@ canvas{width:100%;display:block}#mesh{height:288px;cursor:grab;touch-action:none
 .summary{display:grid;grid-template-columns:repeat(3,1fr);margin:16px 0;gap:6px}.summary b{font-size:clamp(18px,2vw,23px);display:block;letter-spacing:-.02em}.summary small{display:block}.message{border-left:3px solid var(--check);margin:8px 0 8px 1px;padding-left:12px;overflow-wrap:anywhere}
 summary{cursor:pointer;font-weight:560}details+details{margin-top:14px}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted);font-size:12px}
 a{color:var(--fit);text-underline-offset:4px}.links{display:flex;gap:16px;flex-wrap:wrap;margin:12px 0}
-footer{font-size:12px;color:var(--muted);margin:24px 0 0}#legend{margin-top:10px}#curveSummary{margin-bottom:4px}.row label{max-width:100%}#method{max-width:55ch}
+footer{font-size:12px;color:var(--muted);margin:24px 0 0}#legend{margin-top:10px}#curveSummary{margin-bottom:4px}.row,.row label{max-width:100%;min-width:0}.message,#markerNote,#reason{overflow-wrap:anywhere}#method{max-width:55ch}
 [hidden]{display:none!important}
 @media(max-width:860px){.split{grid-template-columns:minmax(0,1fr)}.sheet{padding:14px}#mesh{height:253px}}
 @media(max-width:460px){.summary{grid-template-columns:1fr 1fr}.heading{align-items:start}button,select{min-height:40px}main{padding-top:16px}.row{gap:7px}}
@@ -63,6 +63,7 @@ footer{font-size:12px;color:var(--muted);margin:24px 0 0}#legend{margin-top:10px
 </section>
 <section class="sheet" id="tracking">
 <div class="spread line"><h2>Measurements and predictions</h2><div class="row"><select id="signal" aria-label="Observed quantity"></select>
+<select id="measureCase" aria-label="Measurement case"><option value="">All cases</option></select>
 <select id="split" aria-label="Data subset"><option value="all">Both sets</option><option value="fit">Training</option><option value="check">Held out</option></select></div></div>
 <div class="split"><div class="panel"><canvas id="scatter" aria-label="Predicted versus measured values with identity line"></canvas>
 <p id="legend" class="small"><b class="fit">● Training</b>　<b class="check">◆ Held out</b>　Dashed line shows exact agreement.</p></div>
@@ -106,7 +107,7 @@ function table(id,columns,rows){
  for(const row of rows){const line=body.insertRow();row.forEach(cell=>{const td=line.insertCell();
  td.textContent=cell;if(cell==="Training"||cell==="Held out")td.className=cell==="Training"?"fit":"check"})}
 }
-const part=x=>x==="fit"?"Training":"Held out";
+const part=x=>x==="check"?"Held out":r.mode==="forward"?"Prediction":"Training";
 put("heading",{fit:"Model calibration",forward:"Forward prediction",sensitivity:"Sensitivity study"}[r.mode]);
 const laws={linear:"Linear elasticity",neo:"Neo-Hookean",corot:"Fixed corotational",ogden:"Ogden",mr:"Mooney–Rivlin",hgo:"HGO fibers",goh:"Dispersed GOH fibers"};
 put("intro",(laws[r.law]||"Solid")+"  ·  "+r.cases.length+" load cases  ·  "+r.nodes.toLocaleString()+" nodes  ·  "+r.elements.toLocaleString()+" elements");
@@ -117,7 +118,14 @@ put("rankNote",dg.rank==null?"No local sensitivity estimate.":dg.rank<r.paramete
 put("paramsTitle",r.mode==="fit"?"Parameter estimates":"Specified parameters");
 if(r.parameters.length)table("params",["Variable","Start",r.mode==="fit"?"Fitted":"Value","Unit"],r.parameters.map(p=>[p.targets,fmt(p.initial),fmt(p.value,6),p.unit]));
 else put("params","Fixed material parameters");
-$("optimization").hidden=!data.history.length;
+if(r.mode==="forward"&&!data.samples.length){
+ $("fit").parentElement.parentElement.hidden=true;
+ put("rankNote","Each case starts at rest. Display scale affects only the preview.");
+ table("params",["Case","Applied load","Unit","Peak motion · "+r.model_units.length],
+ r.cases.map(q=>[q.name,fmt(q.value),q.unit,fmt(q.max_displacement,5)]));
+ put("paramsTitle","Response by load case");
+}
+$("optimization").hidden=!data.history.length||r.mode!=="fit";
 put("curveSummary","Best objective · "+fmt(r.objective));
 function canvas(id){
  const node=$(id),w=node.clientWidth,h=node.clientHeight,px=Math.min(devicePixelRatio||1,2);
@@ -146,23 +154,33 @@ function graph(id,pts,xlabel,ylabel,cartesian=false,log=false){
  if(group==="check"){c.moveTo(X(x),Y(y)-4);c.lineTo(X(x)+4,Y(y));c.lineTo(X(x),Y(y)+4);c.lineTo(X(x)-4,Y(y));c.closePath()}
  else c.arc(X(x),Y(y),3,0,Math.PI*2);c.fill()}
 }
-const signals=[...new Set(data.samples.map(q=>q.slice(2,5).join("|")))];
-signals.forEach((s,i)=>{const n=s.split("|");$("signal").add(new Option(title(n[0])+" "+n[1]+" ("+n[2]+")",i))});
+const signalFor=q=>JSON.stringify([...q.slice(1,5),...q.slice(10)]);
+const signals=[...new Set(data.samples.map(signalFor))];
+function context(region,scope,frame,shear){
+ const place=scope==="point"?"markers":scope+" "+region;
+ return [place,frame==="world"?"":frame,shear==="engineering"?"engineering shear":""].filter(Boolean).join(" · ");
+}
+signals.forEach((s,i)=>{const [ch,k,c,u,...meta]=JSON.parse(s);
+ $("signal").add(new Option(ch+" · "+title(k)+(c?" "+c:"")+" ("+u+") · "+context(...meta),i))});
+for(const name of new Set(data.samples.map(q=>q[0])))$("measureCase").add(new Option(name,name));
 $("tracking").hidden=!signals.length;$("performance").hidden=!r.groups.length;
-if(data.samples.length<r.training_count+r.check_count)elem("p","Showing a sample of the observations. Use measurements.csv for all readings.",$("tracking"));
-if(r.groups.length>1000)elem("p","Showing the first 1,000 groups. Use groups.csv for the full breakdown.",$("performance"));
+if(data.samples.length<r.training_count+r.check_count)elem("p","Showing "+data.samples.length.toLocaleString()+" readings sampled by group, including each displayed group’s largest absolute error in σ. Summary statistics use all readings. See measurements.csv for every value.",$("tracking"));
+if(data.group_count>1000)elem("p","Showing the first 1,000 groups. Use groups.csv for the full breakdown.",$("performance"));
 function plotSignal(){
  if(!signals.length)return;
  const what=signals[+$("signal").value], subset=$("split").value;
- const rows=data.samples.filter(q=>q.slice(2,5).join("|")===what&&(subset==="all"||q[5]===subset));
- graph("scatter",rows.map(q=>[q[6],q[7],q[5]]),"Measured · "+what.split("|")[2],"Predicted",true);
- table("points",["Case","ID","Measured","Model","Δ / σ"],rows.slice(0,300).map(q=>[q[0],q[9],fmt(q[6],5),fmt(q[7],5),fmt(q[8],3)]));
- put("count",rows.length?rows.length+" values in plot. Table shows "+Math.min(rows.length,300)+". Full data in measurements.csv.":"This subset has no matching observations.")
+ const name=$("measureCase").value;
+ const rows=data.samples.filter(q=>signalFor(q)===what&&(subset==="all"||q[5]===subset)&&(!name||q[0]===name));
+ graph("scatter",rows.map(q=>[q[6],q[7],q[5]]),"Measured · "+JSON.parse(what)[3],"Predicted",true);
+ rows.sort((a,b)=>Math.abs(b[8])-Math.abs(a[8]));
+ table("points",["Case","Set","ID","Measured","Model","Δ / σ"],rows.slice(0,300).map(q=>[q[0],part(q[5]),q[9],fmt(q[6],5),fmt(q[7],5),fmt(q[8],3)]));
+ put("count",rows.length?rows.length+" values in plot. Table shows "+Math.min(rows.length,300)+" largest absolute errors. Full data in measurements.csv.":"This subset has no matching observations.")
 }
-$("signal").onchange=$("split").onchange=plotSignal;
-table("scores",["Case","Set","Channel","Component","n","Start RMS","Final RMS","Unit","RMS / σ","Bias","Max |Δ|"],
-r.groups.slice(0,1000).map(g=>[g.case,part(g.role),g.channel,title(g.kind)+" "+g.component,g.n,fmt(g.initial_rms),fmt(g.rms),g.unit,fmt(g.normalized_rms),fmt(g.bias),fmt(g.max_abs)]));
-$("diagnostics").hidden=dg.rank==null;
+$("signal").onchange=$("split").onchange=$("measureCase").onchange=plotSignal;
+const locationOf=g=>context(g.region,g.scope,g.frame,g.shear);
+table("scores",["Case","Set","Channel","Component","Region and frame","n","Start RMS","Final RMS","Unit","RMS / σ","Bias","Max |Δ|"],
+r.groups.slice(0,1000).map(g=>[g.case,part(g.role),g.channel,title(g.kind)+" "+g.component,locationOf(g),g.n,fmt(g.initial_rms),fmt(g.rms),g.unit,fmt(g.normalized_rms),fmt(g.bias),fmt(g.max_abs)]));
+$("diagnostics").hidden=dg.rank==null&&!r.noise&&!r.profile.length;
 if(dg.rank!=null){
  table("sensitivity",["Variable","Sensitivity","Local SD"],r.parameters.map((p,i)=>[p.name,fmt(dg.sensitivity[i]),fmt(p.local_sd)]));
  if(dg.correlation){
@@ -183,13 +201,18 @@ if(r.profile.length){$("profileBlock").hidden=false;put("profileTitle","Fixed-pa
 $("restart").hidden=r.starts.length<2;
 table("starts",["Start","Objective","Reason",...r.parameters.map(p=>p.name)],r.starts.map(a=>[a.index,fmt(a.objective),a.reason||a.failure,...r.parameters.map(p=>fmt(a.final?.[p.name]))]));
 table("numerics",["Case","Control","Load","Unit","Min J","Max J","Balance residual"],r.cases.map(q=>[q.name,q.kind,fmt(q.value),q.unit,fmt(q.min_J),fmt(q.max_J),fmt(q.force_balance)]));
+if(r.settings.load_steps>1){
+ elem("p",r.settings.load_steps+" quasistatic load increments per solver call. Only the final states enter the fit. See increments.csv for equilibrium at each step.",$("numerics"));
+ elem("a","increments.csv",$("files")).href="increments.csv";
+}
 put("setup",data.description);
 const refine=r.refinement;
 if(refine?.groups?.length){
  $("meshCheck").hidden=false;
  put("refineNote",r.elements.toLocaleString()+" → "+refine.elements.toLocaleString()+" elements · "+(refine.mode==="tube"?"Tube rebuilt at double resolution":"Original geometry subdivided"));
- table("refinement",["Case","Quantity","Component","RMS change","Unit","Relative change","RMS / σ"],
- refine.groups.slice(0,1000).map(g=>[g.case,title(g.kind),g.component,fmt(g.rms),g.unit,g.relative_l2==null?"—":fmt(g.relative_l2*100)+"%",fmt(g.normalized_rms)]));
+ if(refine.group_count>1000)elem("p","First 1,000 groups shown. See mesh_check.csv for all readings.",$("meshCheck"));
+ table("refinement",["Case","Set","Channel","Quantity","Component","Region and frame","RMS change","Unit","Relative change","RMS / σ"],
+ refine.groups.slice(0,1000).map(g=>[g.case,part(g.role),g.channel,title(g.kind),g.component,locationOf(g),fmt(g.rms),g.unit,g.relative_l2==null?"—":fmt(g.relative_l2*100)+"%",fmt(g.normalized_rms)]));
  elem("a","mesh_check.csv",$("files")).href="mesh_check.csv";
 }
 for(const f of ["results.json",...(r.parameters.length?["parameters.csv"]:[]),...(data.samples.length?["measurements.csv","groups.csv"]:[]),...(dg.rank!=null?["sensitivity.csv"]:[]),...(data.history.length?["history.csv"]:[])]){

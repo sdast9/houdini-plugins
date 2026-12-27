@@ -60,7 +60,7 @@ def ib_map_source(node, group, index):
     else:
         ib_require(group == "data" and raw("source") == "table","Choose a CSV, TSV or pasted table.")
         text = raw("table")
-    text = text.lstrip("\ufeff").strip()
+    text = text.lstrip("\ufeff").strip(" \r\n")
     ib_require(text, "Choose a table with column headings.")
     return raw("name"), raw("map"), text
 
@@ -212,14 +212,14 @@ def ib_inspector(node, study):
         bar.addWidget(box)
         dialog.selects.append((key,box))
     dialog.query = W.QLineEdit()
-    dialog.query.setPlaceholderText("Find sample, quantity or region")
+    dialog.query.setPlaceholderText("Find sample, quantity, region or frame")
     dialog.query.setClearButtonEnabled(True)
     bar.addWidget(dialog.query,1)
     dialog.box.addLayout(bar)
     columns = ["Experiment","Set","Channel","Sample","Quantity","Measured","σ","Unit"]
     if prediction is not None:
         columns += ["Predicted","Error / σ"]
-    columns += ["Location or region","Frame","Weight","Group","ρ","End point"]
+    columns += ["Location or region","Frame","Weight","Group","ρ","End point","Scope","Shear"]
     def position(x):
         return ", ".join(f"{q:.6g}" for q in x)
     class Model(C.QAbstractTableModel):
@@ -255,7 +255,8 @@ def ib_inspector(node, study):
             if prediction is not None:
                 val += [prediction[i],(prediction[i]-r["observed"])/r["sigma"]]
             val += [position(r["pos"]) if r["pos"] is not None else r["region"],r["frame"],
-                    study.weights[i],r["group"],r["rho"],position(r["end"]) if r["end"] is not None else ""]
+                    study.weights[i],r["group"],r["rho"],position(r["end"]) if r["end"] is not None else "",
+                    r["scope"],r["shear"]]
             item = val[idx.column()]
             return str(item) if isinstance(item,str) or role==C.Qt.ToolTipRole else f"{item:.7g}"
 
@@ -276,7 +277,7 @@ def ib_inspector(node, study):
         query = dialog.query.text().strip().casefold()
         model.beginResetModel()
         model.ids = [i for i,r in enumerate(rows) if all(r[k]==v for k,v in active)
-                     and (not query or query in " ".join(r[k] for k in ("sample","kind","component","region","group")).casefold())]
+                     and (not query or query in " ".join(r[k] for k in ("sample","kind","component","region","group","frame","scope","shear")).casefold())]
         model.endResetModel()
         footer.setText(f"{len(model.ids):,} of {len(rows):,} rows    ·    Length {study.units.labels['length']}    ·    "
                        f"Force {study.units.labels['force']}    ·    Stress {study.units.labels['stress']}    ·    "

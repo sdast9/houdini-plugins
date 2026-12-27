@@ -398,6 +398,40 @@ class Inverse(unittest.TestCase):
         with self.assertRaisesRegex(m.IBInputError,"changed"):
             m.ib_current(n,True)
 
+    def test_budget_restart_and_checkpoint_binding(self):
+        m,n = self.m,self.n
+        n.parm("limit").set(1)
+        old = Path(m.ib_launch(self.kw))
+        self.wait()
+        result = load(old/"results.json")
+        self.assertEqual(result["stop"],"solve budget")
+        self.assertAlmostEqual(result["values"]["tissue.E"],60.)
+        self.assertIn("Restart from Best"," ".join(result["warnings"]))
+        path = old/"checkpoint.json"
+        saved = path.read_bytes()
+        damaged = load(path)
+        damaged["values"]["tissue.E"] = 80.
+        m.ib_save(path,damaged)
+        with self.assertRaisesRegex(m.IBInputError,"checkpoint changed"):
+            m.ib_prepare(n,True,True)
+        path.write_bytes(saved)
+        n.setParms(dict(limit=80,iterations=20,timeout=90.))
+        with self.assertRaisesRegex(m.IBInputError,"differ"):
+            m.ib_finished(n)
+        for key,value in (("data_value1",.055),("load_steps",3),("material_E1",66.)):
+            before = n.evalParm(key)
+            n.parm(key).set(value)
+            with self.assertRaisesRegex(m.IBInputError,"differ"):
+                m.ib_prepare(n,True,True)
+            n.parm(key).set(before)
+        run = Path(m.ib_restart(self.kw))
+        self.wait()
+        self.assertNotEqual(run,old)
+        self.assertEqual(load(run/"manifest.json")["warm"],load(path)["values"])
+        self.assertAlmostEqual(load(run/"results.json")["values"]["tissue.E"],100.,places=4)
+        self.assertEqual(path.read_bytes(),saved)
+        self.assertEqual(load(old/"results.json"),result)
+
     def test_cancel_warm_restart_and_rank_warning(self):
         m, n = self.m,self.n
         m.ib_example(n,"ambiguity")
@@ -452,6 +486,219 @@ class Inverse(unittest.TestCase):
         self.assertEqual(data["correlated_groups"],1)
         with np.load(self.work/"sensitivity.npz") as fields:
             np.testing.assert_allclose(fields["physical"],.05,atol=1.e-7)
+
+    def test_sparse_import_and_unit_prefixes(self):
+        m = self.m
+        units = m.IBUnits({})
+        for kind, symbol, expected in (("stress","MPa",1.), ("stress","mPa",1.e-9),
+                                      ("force","MN",1.e6), ("force","mN",.001), ("moment","MN·mm",1.e6),
+                                      ("length","μm",.001), ("force","µN",1.e-6), ("ratio","με",1.e-6)):
+            self.assertAlmostEqual(units.factor(kind, symbol)/expected, 1.)
+        rows = m.ib_table("\ufeffcase\tux\tuy\r\npull\t0\t.04\r\npull\t.05\t\r\n","TSV")
+        self.assertEqual(rows, [dict(case="pull",ux="0",uy=".04"),dict(case="pull",ux=".05")])
+        for text in ("case,ux\npull,.05\n,.1", "role,ux\ncheck,.1\n,.06",
+                     "i,j,frame,du\n0,0,a,0\n,,a,2", "\tux\tuy\n1\t0\t0"):
+            with self.subTest(text=text), self.assertRaises(m.IBInputError):
+                m.ib_table(text,"incomplete")
+        for row in (dict(ux=0.,sigma_uy=.02),dict(kind="displacement",component="x",value=.1,unit_ux="mm"),
+                    dict(exx=5.,unit="%",sigma=1.e-323)):
+            with self.assertRaises(m.IBInputError):
+                m.IBStudy(basic([row]),m.ib_grid(1,3))
+        sparse = [dict(ux=.02,sigma_uy=.003),dict(ux=.05,uy=.004,sigma_uy=.003)]
+        s = m.IBStudy(basic(sparse),m.ib_grid(1,3))
+        np.testing.assert_allclose(s.sd,[1.,1.,.003])
+
+    def test_local_projection_and_axial_measurements(self):
+        m = self.m
+        rows = [dict(kind=k,frame="camera",component="uu",x=.15,y=.33,z=.65,value=0.)
+                for k in ("image_log","image_almansi")]
+        rows.append(dict(kind="green",component="aa",point=0,value=0.))
+        spec = basic(rows, mode="forward")
+        spec["frames"] = [dict(name="camera")]
+        s = m.IBStudy(spec,m.ib_grid(1,3))
+        F = np.tile(np.diag([1.1,1.,1.]),(len(s.mesh.c),1,1))
+        sampled = s.operators["pull"][0][2].ids[0]
+        # Another cell can be edge-on to the camera with a valid full 3D determinant.
+        F[(sampled+1)%len(F)] = [[1.,0.,0.],[0.,0.,-1.],[0.,1.,0.]]
+        out = np.empty_like(s.y)
+        s.predictions(s.cases[0],dict(F=F),out,False)
+        np.testing.assert_allclose(out,[np.log(1.1),.5*(1.-1./1.1**2),0.],atol=1.e-12)
+        F[sampled] = F[(sampled+1)%len(F)]
+        with self.assertRaisesRegex(m.IBSolveError,"folded"):
+            s.predictions(s.cases[0],dict(F=F),out,False)
+        rows[-1]["component"] = "rr"
+        with self.assertRaisesRegex(m.IBInputError,"radius"):
+            m.IBStudy(spec,m.ib_grid(1,3))
+
+    def test_skin_connectivity_cavity_and_reference_precision(self):
+        m = self.m
+        for pts, cells in [
+                ([[0,0,0],[1,0,0],[0,1,0],[.25,.25,0]], [[0,1,2],[1,0,3]]),
+                ([[0,0,0],[1,0,0],[0,1,0],[0,0,1],[.25,.25,.25]], [[0,1,2,3],[1,0,2,4]]),
+                ([[0,0,0],[1,0,0],[0,1,0],[2,0,0],[2,1,0]], [[0,1,2],[1,3,4]])]:
+            with self.assertRaises(m.IBInputError):
+                m.IBMesh(dict(points=pts,cells=cells))
+        mesh = m.ib_grid(3,3)
+        cells, x = mesh["cells"], mesh["points"]
+        c = cells[~np.all(abs(x[cells].mean(1)-.5)<1./6,axis=1)]
+        solid = m.IBMesh(dict(points=x,cells=c))
+        with self.assertRaisesRegex(m.IBInputError,"one closed"):
+            m.ib_closed(solid,solid.facets)
+        inner = solid.facets[np.all(abs(x[solid.facets]-.5)<.4,axis=(1,2))]
+        m.ib_closed(solid,inner)
+        self.assertAlmostEqual(m.ib_enclosed(solid,inner,x),1./27)
+        grid = m.ib_grid(2,3)
+        grid["points"] += 1.e9
+        moved = m.IBMesh(grid)
+        f = moved.gradients((moved.x-1.e9)*1.e-8)
+        np.testing.assert_allclose(f-np.eye(3)*1.00000001,0.,atol=1.e-15)
+
+    def test_refinement_preserves_sensor_and_support_membership(self):
+        m = self.m
+        for dim in (2,3):
+            for edge in (.5,.35):
+                boxes = [dict(name="roi",min=[0,0,0],max=[edge,1,1])]
+                parent = m.IBMesh(m.ib_grid(2,dim), boxes)
+                parent.select("xmin",True)
+                parent.select("box:roi",True)
+                parent.select("box:roi")
+                child = m.IBMesh(m.ib_refine(parent), boxes)
+                if edge == .5:
+                    m.ib_check_subdivision(parent,child)
+                else:
+                    with self.assertRaisesRegex(m.IBInputError,"box:roi"):
+                        m.ib_check_subdivision(parent,child)
+
+    def test_no_load_and_equivalent_units(self):
+        m = self.m
+        for i, (size, length, stress, E) in enumerate(((1.,"mm","MPa",100.),(.001,"m","Pa",1.e8))):
+            spec = basic([],mode="forward")
+            spec.update(materials=[dict(name="tissue",law="neo",nu=0.,E=E)], variables=[],
+                        units=dict(length=length,stress=stress,thickness=size))
+            spec["cases"][0]["value"] = .0005
+            s = m.IBStudy(spec,m.ib_grid(2,2,size))
+            state = self.solve(s,f"low_{i}")
+            self.assertAlmostEqual(state["u"][:,0].max()/size,np.hypot(1.,5.e-6)+5.e-6-1.,places=10)
+        s = m.ib_example(self.n,"tube")
+        c = s.cases[0]
+        zero = dict(s.parameters.initial, **{c.name+".load":0.})
+        state = self.solve(s,"unloaded",zero)
+        np.testing.assert_array_equal(state["u"],0.)
+        np.testing.assert_array_equal(state["reaction"],0.)
+        _, vals = c.boundary(zero)
+        with self.assertRaisesRegex(m.IBSolveError,"internal forces"):
+            c.reactions(state["u"],np.ones_like(state["u"]),vals,1.e-5,stress_scale=100.)
+
+    def test_prescribed_components_and_sensitivity_budget(self):
+        m = self.m
+        spec = basic([dict(ux=.05,region="xmax")],mode="sensitivity",limit=1)
+        with self.assertRaisesRegex(m.IBInputError,"budget"):
+            m.IBStudy(spec,m.ib_grid(2,3))
+        spec.update(variables=[dict(target="pull.load",min=.01,max=.1)],
+                    cases=[dict(name="pull",kind="displacement",region="xmax",value=.05)])
+        spec["settings"]["limit"] = 3
+        m.IBStudy(spec,m.ib_grid(2,3))
+        for row in (dict(uy=0.,region="xmax"),dict(ux=0.,region="xmin")):
+            spec["channels"][0]["rows"] = [row]
+            with self.assertRaisesRegex(m.IBInputError,"prescribed"):
+                m.IBStudy(spec,m.ib_grid(2,3))
+
+    def test_report_subsampling_and_coordinate_conventions(self):
+        m = self.m
+        rows = [dict(kind="image_green",frame=f,component="uv",value=0.,shear=h)
+                for f in ("one","two") for h in ("engineering","tensor")]
+        spec = basic(rows,mode="forward")
+        spec["frames"] = [dict(name="one"),dict(name="two",u=[0,1,0],v=[-1,0,0])]
+        s = m.IBStudy(spec,m.ib_grid(1,3))
+        records, groups = m.ib_summary_rows(s,np.arange(4),s.y)
+        self.assertEqual(len(groups),4)
+        dense = [dict(item) for item in records*4000]
+        dense[-1]["standardized_error"] = -160.
+        ids = m.ib_preview_indices(dense)
+        self.assertIn(len(dense)-1,ids)
+        self.assertEqual(len(set(ids)),12000)
+        np.testing.assert_array_equal(np.bincount(np.asarray(ids)%4),3000)
+
+    def test_launch_replay_and_mixed_run_guards(self):
+        m, n = self.m,self.n
+        n.setParms(dict(mode="forward"))
+        folder = Path(m.ib_launch(self.kw))
+        self.wait()
+        status = folder/"status.json"
+        old = status.read_bytes()
+        self.assertNotEqual(m.ib_worker(folder,BINARY),0)
+        self.assertEqual(status.read_bytes(),old)
+        m.ib_current(n,True)
+        def damage(path):
+            data = path.read_bytes()
+            path.write_bytes(data+b" ")
+            return data
+        path = folder/"input/study.json"
+        data = damage(path)
+        with self.assertRaisesRegex(m.IBInputError,"Changed run input"):
+            m.ib_current(n,True)
+        path.write_bytes(data)
+        path = folder/"measurements.csv"
+        data = damage(path)
+        self.assertIsNone(m.ib_report_button(self.kw))
+        self.assertIn("changed",n.evalParm("setup_report"))
+        path.write_bytes(data)
+        # A distinct snapshot of exactly the same study must not accept a swapped result and status.
+        second = Path(m.ib_write(self.kw))
+        for key in ("status.json","results.json"):
+            (second/key).write_bytes((folder/key).read_bytes())
+        with self.assertRaisesRegex(m.IBInputError,"different run"):
+            m.ib_finished(n)
+
+    def test_load_increments_and_missing_states(self):
+        m, n = self.m, self.n
+        n.parm("load_steps").set(4)
+        run = Path(m.ib_launch(self.kw))
+        self.wait()
+        summary = load(run/"results.json")
+        self.assertEqual(summary["settings"]["load_steps"],4)
+        self.assertAlmostEqual(summary["values"]["tissue.E"],100.,places=4)
+        self.assertLess(summary["check_rms"],.001)
+        with (run/"increments.csv").open() as stream:
+            history = list(csv.DictReader(stream))
+        self.assertEqual(len(history),10)
+        self.assertEqual([float(r["fraction"]) for r in history[:5]],[0.,.25,.5,.75,1.])
+        self.assertTrue(all(float(r["min_J"])>0 and float(r["force_balance"])<1.e-5 for r in history))
+        self.assertIn("increments.csv",(run/"report.html").read_text())
+        n.parm("view_case").set(2)
+        self.assertTrue(m.ib_open(self.kw))
+        self.assertEqual(len(self.geometry("output").prims()),48)
+        # The independently readable final field and the original path are both kept.
+        sub = run/"best/case_002/output"
+        self.assertEqual((sub/"step_4.vtu").read_bytes(), (sub/"solution.vtu").read_bytes())
+        self.assertTrue((sub/"load_path.pvd").is_file())
+        n.parm("load_steps").set(1)
+        with self.assertRaisesRegex(m.IBInputError,"differ"):
+            m.ib_finished(n)
+        study = m.ib_example(n,"tube")
+        self.assertNotIn("load_steps", study.spec["settings"])
+        n.parm("load_steps").set(3)
+        s = self.current()
+        a = self.solve(study,"direct")
+        b = self.solve(s,"ramped")
+        np.testing.assert_allclose(a["u"],b["u"],rtol=1.e-7,atol=1.e-8)
+        folder = self.work/"ramped"
+        output = folder/"output"
+        (output/"step_1.vtu").write_bytes((output/"step_3.vtu").read_bytes())
+        p, c = s.parameters.initial,s.cases[0]
+        with self.assertRaisesRegex(m.IBSolveError,"increment 1/3"):
+            m.ib_read_ramp(s,c,p,folder,c.boundary(p)[1])
+
+    def test_measured_forces_on_shared_edge(self):
+        m = self.m
+        spec = basic([],mode="forward")
+        spec["cases"] = [dict(name="pull",kind="nodal",region="xmax",samples=[dict(point=26,fx=.2)],
+                              extra=[dict(kind="nodal",region="ymax",samples=[dict(point=26,fy=.3)])])]
+        for count in (1,3):
+            spec["settings"]["load_steps"] = count
+            s = m.IBStudy(spec,m.ib_grid(2,3))
+            st = self.solve(s,f"shared_{count}")
+            np.testing.assert_allclose(st["reaction"].sum(0),[-.2,-.3,0.],atol=1.e-9)
 
     def test_failed_search_and_corrupt_snapshot(self):
         m,n = self.m,self.n

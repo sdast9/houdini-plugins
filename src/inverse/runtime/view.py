@@ -26,7 +26,7 @@ def ib_palette(v, lo, hi):
 
 
 @lru_cache(maxsize=2)
-def ib_view_data(root, number, fingerprint, case_digest, materials_digest):
+def ib_view_data(root, number, fingerprint, case_digest, materials_digest, input_stamp):
     record, study = ib_restore(root)
     with np.load(root/"material.npz", allow_pickle=False) as f:
         attrs = {k:f[k] for k in f.files}
@@ -43,7 +43,10 @@ def ib_current(node, saved):
         ib_require(ib_file_sha(case_path/"state.npz") == entry["state_digest"] and
                    ib_file_sha(root/"material.npz") == data["material_digest"],
                    "The saved material or displacement fields changed after fitting.")
-        study, attrs, state = ib_view_data(root, j, status["result_digest"], entry["state_digest"], data["material_digest"])
+        stats = [(root/"input"/name).stat() for name in _IB_INPUTS]
+        stamp = tuple((st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns) for st in stats)
+        study, attrs, state = ib_view_data(root, j, status["result_digest"], entry["state_digest"],
+                                          data["material_digest"], stamp)
         case = study.cases[j-1]
         return study.mesh, case, attrs, state, study, data
     cap = IBCapture(node)

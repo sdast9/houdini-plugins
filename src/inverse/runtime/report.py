@@ -1,4 +1,7 @@
 """Portable analysis with consistent units. No observer values enter the held-out simulations."""
+_IB_GROUP_FIELDS = ("role", "case", "channel", "kind", "component", "region", "unit", "scope", "frame", "shear")
+
+
 def ib_summary_rows(study, predicted, initial):
     records, groups = [], {}
     for i, r in enumerate(study.rows):
@@ -11,17 +14,16 @@ def ib_summary_rows(study, predicted, initial):
                    predicted=float(predicted[i]), error=err, standardized_error=err/r["sigma"],
                    effective_weight=float(study.weights[i]))
         records.append(row)
-        key = tuple(r[x] for x in ("role", "case", "channel", "kind", "component", "region", "unit"))
+        key = tuple(r[x] for x in _IB_GROUP_FIELDS)
         groups.setdefault(key, []).append(i)
     summary = []
     for key, indices in groups.items():
-        role, case, label, kind, comp, region, unit = key
         x, y = predicted[indices], study.y[indices]
         d = x-y
         base = initial[indices]-y
         rms = lambda v: float(np.linalg.norm(v)/math.sqrt(len(v)))
-        summary.append(dict(case=case, role=role, channel=label, kind=kind, component=comp, region=region,
-                            unit=unit, n=len(x), rms=rms(d), bias=float(d.mean()), max_abs=float(abs(d).max()),
+        summary.append(dict(zip(_IB_GROUP_FIELDS, key), n=len(x), rms=rms(d),
+                            bias=float(d.mean()), max_abs=float(abs(d).max()),
                             normalized_rms=rms(d/study.sd[indices]),
                             initial_rms=rms(base) if np.isfinite(base).all() else None,
                             relative_l2=float(np.linalg.norm(d)/np.linalg.norm(y)) if np.linalg.norm(y)>1e-15 else None))
@@ -65,24 +67,52 @@ def ib_report_model(study, state, case, models, ids, predictions):
                 support=case.controlled[nodes, :m.d].all(axis=1).astype(int).tolist())
 
 
-def ib_write_report(search, data, description, details, previews, template):
-    """Embed data as non-executable JSON, including only a bounded preview of large tracking clouds."""
-    summary = []
-    seen = set()
+def ib_preview_indices(details, limit=12000):
+    """Stratify by measurement, case and role. A global stride aliases interleaved components."""
+    if len(details) <= limit:
+        return range(len(details))
+    groups = {}
     for i, row in enumerate(details):
-        key = tuple(row[k] for k in ("channel","kind","component","role","unit"))
-        if len(summary) < 12000 and (key not in seen or i % max(1, math.ceil(len(details)/8000)) == 0):
-            seen.add(key)
-            summary.append([row[k] for k in ("case", "channel", "kind", "component", "unit",
-                                              "role", "observed", "predicted", "standardized_error", "sample")])
-    info = dict(result=data, description=description, samples=summary, meshes=previews,
-                history=search.iterates, groups=data["groups"][:1000])
+        groups.setdefault(tuple(row[k] for k in _IB_GROUP_FIELDS), []).append(i)
+
+    def discrepancy(i):
+        return abs(details[i]["standardized_error"])
+
+    peaks = [max(ids, key=discrepancy) for ids in groups.values()]
+    if len(groups) >= limit:
+        return sorted(sorted(peaks, key=discrepancy, reverse=True)[:limit])
+    selected = list(peaks)
+    # Allocate remaining slots in proportion to group size, then sample within each group.
+    available, population = limit-len(groups), len(details)-len(groups)
+    seen = assigned = 0
+    for ids, peak in zip(groups.values(), peaks):
+        ids.remove(peak)
+        seen += len(ids)
+        target = seen*available//population
+        count = target-assigned
+        selected.extend(ids[(2*j+1)*len(ids)//(2*count)] for j in range(count))
+        assigned = target
+    return sorted(selected)
+
+
+def ib_write_report(search, data, description, details, previews, template, *, pending=False):
+    """Embed data as non-executable JSON, including only a bounded preview of large tracking clouds."""
+    fields = ("case", "channel", "kind", "component", "unit", "role", "observed", "predicted",
+              "standardized_error", "sample", "region", "scope", "frame", "shear")
+    summary = [[details[i][k] for k in fields] for i in ib_preview_indices(details)]
+    preview = dict(data, groups=data["groups"][:1000])
+    fine = data.get("refinement")
+    if fine and "groups" in fine:
+        preview["refinement"] = dict(fine, groups=fine["groups"][:1000], group_count=len(fine["groups"]))
+    info = dict(result=preview, description=description, samples=summary, meshes=previews,
+                history=search.iterates, group_count=len(data["groups"]))
     payload = ib_json(info).replace("<", r"\u003c").replace(">", r"\u003e").replace("&", r"\u0026")
     ib_require(template.count("{{INVERSE_DATA}}") == 1, "Invalid report template.")
-    ib_atomic(search.folder/"report.html", template.replace("{{INVERSE_DATA}}", payload))
+    name = "report.pending" if pending else "report.html"
+    ib_atomic(search.folder/name, template.replace("{{INVERSE_DATA}}", payload))
 
 
-def ib_final(search, stop, diagnosis, profile, template, noise=None):
+def ib_final(search, stop, diagnosis, profile, template, noise=None, *, pending=False):
     study, par, root = search.study, search.par, search.folder
     settings = study.settings
     values = search.best.values if search.best is not None else par.initial
@@ -97,12 +127,13 @@ def ib_final(search, stop, diagnosis, profile, template, noise=None):
         for key in _IB_LAWS[law][1]:
             regional.setdefault("material_"+key, np.zeros(len(mask)))[mask] = values[name+"."+key]
     np.savez_compressed(root/"material.npz", **regional)
-    cases, previews = [], []
+    cases, previews, increments = [], [], []
     search.stage = "Checking frozen model"
     fit_solves = search.calls
     for i, case in enumerate(study.cases, 1):
         folder = root/"best"/f"case_{i:03}"
         state = search._run(case, values, folder, True)
+        increments.extend(state.get("increments", []))
         study.predictions(case, state, pred, False)
         measurement_ids = [i for i, row in enumerate(study.rows) if row["case"] == case.name]
         pvd = folder/"output"/"solution.pvd"
@@ -130,6 +161,8 @@ def ib_final(search, stop, diagnosis, profile, template, noise=None):
                           vtu_digest=ib_file_sha(folder/"output"/"solution.vtu")))
         if i <= 12:
             previews.append(ib_report_model(study, state, case, models, measurement_ids, pred))
+    if increments:
+        ib_csv(root/"increments.csv", increments)
     if not np.isfinite(pred).all():
         raise IBSolveError("Missing predictions during independent replay.")
     if search.best is not None and not np.allclose((pred[study.fit]-study.y[study.fit])/study.sd[study.fit],
@@ -182,12 +215,23 @@ def ib_final(search, stop, diagnosis, profile, template, noise=None):
                 noise=noise, correlated_groups=len(study.noise.blocks),
                 law=study.materials.layers[0][1], paired=study.materials.layers[0][2],
                 cases=cases, groups=groups, refinement=refinement, material_digest=ib_file_sha(root/"material.npz"),
-                study_digest=ib_digest(study.spec, study.mesh.arrays),
+                study_digest=ib_digest(study.spec, study.mesh.arrays), manifest_digest=search.manifest_digest,
+                exports={p.name:ib_file_sha(p) for p in sorted(root.glob("*.csv"))},
                 measured_digest=ib_file_sha(root/"measurements.csv") if details else None,
                 model_units=study.units.labels, settings=settings, nodes=study.mesh.n, elements=len(study.mesh.c))
-    ib_save(root/"results.json", data)
-    ib_write_report(search, data, study.summary(), details, previews, template)
+    ib_save(root/("results.pending" if pending else "results.json"), data)
+    ib_write_report(search, data, study.summary(), details, previews, template, pending=pending)
     return data
+
+
+def ib_check_subdivision(coarse, fine):
+    """The same total area alone cannot establish that the same tissue or support was sampled."""
+    for (label, boundary), ids in coarse.selected.items():
+        mask = np.zeros(len(coarse.facets) if boundary else len(coarse.c), dtype=bool)
+        mask[ids] = True
+        expected = mask[fine.parent_facets] if boundary else np.repeat(mask, 2**coarse.d)
+        ib_require(np.array_equal(np.flatnonzero(expected), fine.select(label, boundary)),
+                   f"Subdivision changed the region {label}. Use facet tags, body IDs or a mesh-aligned box.")
 
 
 def ib_refinement(search, physical, pred):
@@ -201,6 +245,8 @@ def ib_refinement(search, physical, pred):
     try:
         if mode == "tube":
             ib_require("tube" in study.spec, "Rebuilding the tube requires the procedural wall mesh.")
+            ib_require(not any(label.startswith("box:") for label, _ in mesh.selected),
+                       "A rebuilt wall can change box selections. Choose wall tags or material layers.")
             options = dict(study.spec["tube"])
             for k in ("layers", "sectors", "rings"):
                 options[k] *= 2
@@ -210,6 +256,7 @@ def ib_refinement(search, physical, pred):
             arrays = ib_refine(mesh)
         refined = IBStudy(study.spec, arrays)
         if mode == "split":
+            ib_check_subdivision(mesh, refined.mesh)
             ib_require(np.all(refined.materials.tags == np.repeat(study.materials.tags, 2**mesh.d)),
                        "Refinement changed the tissue assigned by a box. Use body tags or primitive groups.")
             for a, b in zip(study.cases, refined.cases):
@@ -230,10 +277,10 @@ def ib_refinement(search, physical, pred):
         groups = {}
         rows = []
         for i, r in enumerate(study.rows):
-            keys = ("case", "channel", "kind", "component", "region", "unit")
+            keys = _IB_GROUP_FIELDS
             key = tuple(r[k] for k in keys)
             groups.setdefault(key, []).append(i)
-            rows.append(dict(zip(keys, key), sample=r["sample"], role=r["role"], observed=r["observed"],
+            rows.append(dict(zip(keys, key), sample=r["sample"], observed=r["observed"],
                              original=pred[i], refined=fine[i], delta=fine[i]-pred[i], sigma=r["sigma"],
                              difference_in_sigma=delta[i]))
         result = []

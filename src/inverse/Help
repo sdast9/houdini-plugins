@@ -27,9 +27,13 @@ __Force + Images + Strain__ uses three measurement types from a finer simulation
 * __Registration__ defines a right-handed frame. Supply the physical origin, U and V directions and pixel or voxel sizes. U follows increasing i, V follows increasing j and W is their cross product. The unloaded locations must already be registered. Select the correct strain measure and tensor or engineering shear.
 * __Fit__ chooses unknowns, bounds, starting values from the model, priors and regional penalties. For a shared coefficient give the material names separated by commas. Keep initial values equal. Use __Check Sensitivity__ before fitting a large set of unknowns.
 
+== Difficult loads ==
+
+On __Solver__, __Load Increments__ defaults to 1. If the full load stalls, try 4 and compare with 8. Each experiment starts at rest. All prescribed forces, pressures and motions rise proportionally in a single solver call. Increase __Seconds per Solve__ if needed. The worker checks every equilibrium and compares only the final state with measurements. Inspect increments.csv for the force balance, minimum J and peak motion. In each best case, output/load_path.pvd shows the sequence by load fraction. These are static equilibria. Agreement cannot prove stability.
+
 == Data conventions ==
 
-Use a row such as `case,x,y,z,ux,uy,uz,unit,sigma` or `case,kind,region,component,value,unit,sigma`. Blank component entries are omitted. Zero is a measurement. Map original column names with `Load=fx,Label=-`. A dash explicitly excludes a column. Use zero-based rest point numbers or physical coordinates.
+Use a row such as `case,x,y,z,ux,uy,uz,unit,sigma` or `case,kind,region,component,value,unit,sigma`. Blank component entries are omitted. Zero is a measurement. Map original column names with `Load=fx,Label=-`. A dash explicitly excludes a column. Use zero-based rest point numbers or physical coordinates. Fill case and role on every active row if those columns are present. Disable a missing marker or specify an explicit region. Preserve capitalization in mPa, MPa, mN and MN.
 
 Regions include `xmin`, `xmax`, `tag:10`, `body:2`, `box:gauge` and `group:grip`. Use __Sampling__ to distinguish the outer surface from a volume. The solver interpolates point motion within elements. Regional results use reference area or volume. At element interfaces, strain samples use volume-weighted adjacent cell values.
 
@@ -39,9 +43,9 @@ Uncertainty is one standard deviation in the same unit as the reading. __Shared 
 
 Reserve at least one whole experiment for prediction. A held-out row in a fitted experiment shares its load and geometry. A small error alone cannot establish unique parameters. Inspect local data rank, parameter correlations, independent loads, mesh sensitivity, multiple starts and profile sweeps. __Noise Refits__ simulates new training data under the selected Gaussian noise model. It cannot account for incorrect registration, geometry or constitutive assumptions.
 
-Results are saved in a new numbered folder. __Stop__ requests cancellation. __Restart from Best__ starts a fresh search after checking the prior inputs and solver. __Apply Fitted Values__ changes editable controls in one undo step. Reload the original settings to verify the old results again.
+Results are saved in a new numbered folder. __Stop__ requests cancellation. __Restart from Best__ starts a fresh search after checking the prior inputs and solver. You may change the search solve budget, iterations per start and seconds per solve. All other study settings must match. __Apply Fitted Values__ changes editable controls in one undo step. Reload the original settings to verify the old results again.
 
-The __output__ SOP carries the clean mesh, solution, reaction, deformation gradient, Green strain, volume ratio and material fields. __VIEWPORT__ handles display scaling and guides. __Extract Measurement Points__ links the MEASUREMENTS SOP to a new object for the Geometry Spreadsheet. Each scalar has its prediction, observation, unit and signed error. Regional readings use centroids and gauges use their first endpoint.
+The __output__ SOP carries the clean mesh, solution, reaction, deformation gradient, Green strain, volume ratio and material fields. __VIEWPORT__ handles display scaling and guides. __Extract Measurement Points__ links the MEASUREMENTS SOP to a new object for the Geometry Spreadsheet. Each scalar has its prediction, observation, unit and signed error. The offline report samples dense data. Use measurements.csv for the full set. Regional readings use centroids and gauges use their first endpoint.
 
 == Scope and help ==
 

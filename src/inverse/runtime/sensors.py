@@ -72,6 +72,8 @@ def ib_observation_rows(study, channels):
         ib_require(label not in names, f"Use unique data channel names. Repeated {label}.")
         names.add(label)
         defaults = {k: v for k, v in channel.items() if k in _IB_META}
+        overrides = {a+k for k in _IB_COLUMNS for a in ("sigma_", "unit_", "weight_")}
+        supplied = {k for row in channel["rows"] for k in row if k in _IB_COLUMNS}
         for line, record in enumerate(channel["rows"], 1):
             prefix = f"{label} record {line}"
             if not ib_yes(record.get("enabled", ""), prefix):
@@ -79,7 +81,11 @@ def ib_observation_rows(study, channels):
                 continue
             r = dict(defaults, **record)
             unknown = set(record)-_IB_COORD-_IB_META-set(_IB_COLUMNS)
-            unknown -= {a+k for k in _IB_COLUMNS for a in ("sigma_", "unit_", "weight_")}
+            unknown -= overrides
+            for key in overrides.intersection(record):
+                ib_require("value" not in record and key.split("_", 1)[1] in supplied,
+                           f"{prefix} {key} needs a matching wide measurement column. "
+                           "Use sigma, unit and weight for long value records.")
             ib_require(not unknown, f"{prefix} unrecognized column {sorted(unknown)}. "
                        "Map your headers or explicitly exclude unrelated columns.")
             case_name = str(r.get("case", "")).strip()
@@ -138,7 +144,9 @@ def ib_observation_rows(study, channels):
                                f"{prefix} a gauge pressure target needs an unknown pressure load. "
                                "Use known pressure as the experiment input, or measure grip pressure instead.")
                     ib_require(region in ("all", case.region), f"{prefix} gauge is not on the pressure boundary.")
-                    region = case.region
+                    ib_require(r.get("scope", "auto") in ("auto","surface"),
+                               f"{prefix} gauge pressure refers to the loaded surface.")
+                    region, coord = case.region, "surface"
                 metric = _IB_OBS_KIND[kind]
                 unit = str(r.get("unit_"+col, r.get("unit", "model")))
                 if unit.lower() in ("pixel", "px", "voxel"):
@@ -149,6 +157,8 @@ def ib_observation_rows(study, channels):
                     factor = study.units.factor(metric, unit)
                 value = ib_number(r[col], prefix+" "+col)*factor
                 sd = ib_number(r.get("sigma_"+col, r.get("sigma", 1.)), prefix+" uncertainty", positive=True)*factor
+                ib_require(math.isfinite(sd) and sd > 0 and math.isfinite(value),
+                           f"{prefix} invalid value or uncertainty after unit conversion.")
                 weight = ib_number(r.get("weight_"+col, r.get("weight", 1.)), prefix+" weight", positive=True)
                 rho = ib_number(r.get("rho", 0.), prefix+" correlation")
                 ib_require(0 <= rho < 1., f"{prefix} use a within-group correlation in [0,1).")
@@ -188,12 +198,9 @@ def ib_enclosed(mesh, faces, points):
 
 
 def ib_closed(mesh, faces):
-    if mesh.d == 2:
-        _, n = np.unique(faces.ravel(), return_counts=True)
-    else:
-        edges = faces[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2)
-        _, n = np.unique(ib_face_keys(edges), return_counts=True)
-    ib_require(np.all(n == 2), "Enclosed volume needs an entire closed, watertight surface.")
+    edges = faces.reshape(-1, 1) if mesh.d == 2 else faces[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2)
+    _, labels = ib_facet_components(edges, len(faces), mesh.d, closed=True)
+    ib_require(np.all(labels == labels[0]), "Select one closed cavity surface. Separate inner and outer walls by tag.")
     ib_require(ib_enclosed(mesh, faces, mesh.x) > 0, "Enclosed region has zero reference volume.")
 
 
@@ -286,10 +293,28 @@ class IBSensor:
         if self.polar:
             pos = (np.array([q["pos"] for q in rows]) if self.point else m.x[self.nodes].mean(axis=1))
             axial = fr.axes[2]
-            dr = pos - fr.origin
-            radial = ib_unit(dr - (dr @ axial)[:, None]*axial, "radius at a cylindrical measurement")
-            axes = dict(a=np.broadcast_to(axial, radial.shape), t=np.cross(axial, radial), r=radial)
+            axes = dict(a=np.broadcast_to(axial, pos.shape))
+            if "r" in comp or "t" in comp:
+                dr = pos - fr.origin
+                radial = ib_unit(dr - (dr @ axial)[:, None]*axial, "radius at a cylindrical measurement")
+                axes.update(t=np.cross(axial, radial), r=radial)
             self.polar_axes = [axes[c] for c in comp]
+
+    def imposed_motion(self):
+        """Which displacement readings can actually change with the fitted grip amplitude?"""
+        primary = self.case.parts[0]
+        velocity = np.zeros_like(self.mesh.x)
+        velocity[primary["nodes"]] = (primary["field"] if primary["kind"] == "tracked"
+                                      else primary["direction"])
+        local = velocity[self.nodes]
+        v = (np.einsum("ij,ijk->ik", self.bary, local) if self.point else local.mean(axis=1))
+        if self.polar:
+            response = (self.polar_axes[0]*v).sum(axis=1)
+            if not self.point:
+                response = self.weights @ response
+        else:
+            response = self._vector(v if self.point else self.weights @ v)
+        return abs(response) > 1.e-12 * max(float(np.max(abs(velocity))), np.finfo(float).tiny)
 
     def _polar(self, state):
         if self.kind == "displacement":
@@ -328,9 +353,14 @@ class IBSensor:
         if self.image:
             if ("projected", frame_key) not in cache:
                 p = self.frame.axes[:2]
-                cache["projected", frame_key] = p @ f @ p.T
-            f = cache["projected", frame_key]
-            if np.any(np.linalg.det(f[np.unique(self.ids)]) <= 0):
+                projected = p @ f @ p.T
+                # Regions outside this view can be edge-on. Keep the invalid mask separate so
+                # a later sensor on the same frame still rejects any such cell that it measures.
+                invalid = np.linalg.det(projected) <= 0.
+                projected[invalid] = np.eye(2)
+                cache["projected", frame_key] = projected, invalid
+            f, invalid = cache["projected", frame_key]
+            if np.any(invalid[self.ids]):
                 raise IBSolveError("A tracked plane has folded in projection. Check the camera and load.")
         if k in ("engineering", "stretch"):
             a = self.frame.axes[:2] @ self.axis if self.image else self.axis

@@ -129,10 +129,10 @@ def ib_aliases(mapping, label):
     return aliases
 
 
-def ib_table(text, label, mapping=""):
+def ib_table(text, label, mapping="", *, nodal=False):
     """Original=canonical headers. Unmapped columns are retained for explicit validation."""
     aliases = ib_aliases(mapping, label)
-    text = text.lstrip("\ufeff").strip()
+    text = text.lstrip("\ufeff").strip(" \r\n")  # A terminal tab encodes a missing component.
     ib_require(bool(text), f"Empty table in {label}.")
     dialect = "\t" if "\t" in text.splitlines()[0] else ","
     reader = csv.reader(io.StringIO(text), delimiter=dialect, strict=True)
@@ -144,21 +144,31 @@ def ib_table(text, label, mapping=""):
     ib_require(used and all(used) and len(set(used)) == len(used),
                f"{label} has an empty or duplicated column name after mapping.")
     data = []
+    positions = {"point", "x", "y", "z", "i", "j", "k"}
+    expects_position = bool(positions.intersection(used))
     for line, values in enumerate(reader, 2):
         if not any(s.strip() for s in values):
             continue
         ib_require(len(fields) == len(values), f"{label} row {line} needs {len(fields)} columns.")
         row = {k: val.strip() for k, val in zip(fields, values) if val.strip() and k != "-"}
         if ib_yes(row.get("enabled", ""), f"{label} row {line} enabled"):
+            for name in ("case", "role"):
+                if name in used and name not in row:
+                    hint = ("Specify a case for every nodal row or omit the case column." if nodal
+                            else "Fill it or omit the column for defaults.")
+                    raise IBInputError(f"{label} row {line} has a blank {name}. {hint}")
+            if expects_position and not positions.intersection(row):
+                ib_require("region" in row or row.get("scope") in ("surface", "volume"),
+                           f"{label} row {line} has no marker location. Give coordinates or an explicit region.")
             data.append(row)
     ib_require(data, f"{label} has no enabled measurements or cases.")
     return data
 
 
-_IB_LENGTH = {"m": 1., "cm": 1.e-2, "mm": 1.e-3, "um": 1.e-6, "µm": 1.e-6}
-_IB_FORCE = {"n": 1., "mn": .001, "kn": 1000., "un": 1.e-6, "µn": 1.e-6}
+_IB_LENGTH = {"m": 1., "cm": 1.e-2, "mm": 1.e-3, "um": 1.e-6, "µm": 1.e-6, "nm": 1.e-9}
+_IB_FORCE = {"n": 1., "mn": .001, "kn": 1000., "un": 1.e-6, "µn": 1.e-6, "nn": 1.e-9, "MN": 1.e6}
 _IB_STRESS = {"pa": 1., "kpa": 1.e3, "mpa": 1.e6, "gpa": 1.e9, "mmhg": 133.322387415,
-              "cmh2o": 98.0665, "n/mm2": 1.e6, "bar": 1.e5}
+              "cmh2o": 98.0665, "n/mm2": 1.e6, "bar": 1.e5, "mPa": 1.e-3}
 _IB_OBS_KIND = {
     "tracked": "ratio", "nodal": "ratio",
     "displacement": "length", "position": "length", "distance": "length", "extension": "length",
@@ -172,23 +182,30 @@ _IB_OBS_KIND = {
 }
 
 
+def ib_symbol(unit):
+    # Keep SI symbols with ambiguous prefixes distinct before accepting lowercase aliases.
+    symbol = str(unit).strip().replace("μ", "µ").replace("²", "2").replace("³", "3").replace("^", "")
+    symbol = symbol.replace("·", "").replace("*", "").replace(" ", "")
+    if symbol == "mPa" or symbol.startswith("MN"):
+        return symbol
+    return symbol.lower()
+
+
 class IBUnits:
     """Native mesh lengths and stresses. Force displays and applied totals use the chosen force unit."""
     def __init__(self, spec):
         self.labels = {k: str(spec.get(k, val)) for k, val in
                        (("length", "mm"), ("stress", "MPa"), ("force", "N"))}
         length, stress, force = [self.labels[k] for k in ("length", "stress", "force")]
-        ib_require(length.lower() in _IB_LENGTH and force.lower() in _IB_FORCE
-                   and stress.lower() in _IB_STRESS, "Unknown model units.")
+        l, f, s = map(ib_symbol, (length, force, stress))
+        ib_require(l in _IB_LENGTH and f in _IB_FORCE and s in _IB_STRESS, "Unknown model units.")
         self.labels.update(area=length+"2", volume=length+"3", ratio="1", moment=force+"·"+length)
-        self.scale = {"length": _IB_LENGTH[length.lower()], "force": _IB_FORCE[force.lower()],
-                      "stress": _IB_STRESS[stress.lower()]}
+        self.scale = {"length": _IB_LENGTH[l], "force": _IB_FORCE[f], "stress": _IB_STRESS[s]}
         self.force = self.scale["stress"] * self.scale["length"]**2 / self.scale["force"]
         self.thickness = ib_number(spec.get("thickness", 1.), "Plane thickness", positive=True)
 
     def factor(self, kind, unit):
-        unit = str(unit).lower().strip().replace("²", "2").replace("³", "3").replace("^", "")
-        unit = unit.replace("·", "").replace("*", "").replace(" ", "")
+        unit = ib_symbol(unit)
         if unit in ("", "model"):
             return 1.
         tables = {"length": _IB_LENGTH, "force": _IB_FORCE, "stress": _IB_STRESS}

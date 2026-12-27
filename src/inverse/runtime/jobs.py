@@ -1,9 +1,11 @@
 """Local snapshots, background lifecycle and explicit result verification."""
 import webbrowser
+import zipfile
 import textwrap
 from functools import lru_cache
 
 _IB_UI_ERRORS = (hou.Error, ValueError, TypeError, OSError, KeyError, IndexError, OverflowError, csv.Error,
+                 EOFError, zipfile.BadZipFile,
                  MshParseError, subprocess.SubprocessError, np.linalg.LinAlgError)
 _IB_WATCH = {}
 _IB_PROCESSES = {}
@@ -143,7 +145,8 @@ def ib_check(kwargs):
 
 
 def ib_binary(node, required=True):
-    raw = node.evalParm("polyfem_bin").strip() or os.environ.get("POLYFEM_BIN", "").strip()
+    raw = (node.evalParm("polyfem_bin").strip() or os.environ.get("POLYFEM_BIN", "").strip() or
+           os.environ.get("POLYFEM_MECHANICS_BIN", "").strip() or "PolyFEM_bin")
     resolved = shutil.which(os.path.expanduser(raw)) if raw else None
     if not resolved:
         if required:
@@ -193,10 +196,28 @@ def ib_prepare(node, run, restart=False):
     warm = None
     if restart:
         old = ib_run_folder(node)
-        record, previous = ib_verify_inputs(node, old)
+        record, previous = ib_restore(old)
+        # A warm start is a new run. More time or search steps may be necessary
+        # after interruption. Preserve the exact inverse problem and load path.
+        comparison = dict(spec, settings=spec["settings"].copy())
+        original = previous.spec["settings"]
+        for key in ("limit", "iterations", "timeout"):
+            if key in original:
+                comparison["settings"][key] = original[key]
+            else:
+                comparison["settings"].pop(key, None)
+        ib_require(ib_digest(comparison, arrays) == record["digest"],
+                   "Study inputs differ. Only the solve budget, iterations per start and "
+                   "seconds per solve may change for Restart from Best.")
         ib_require(ib_file_sha(binary) == record["solver"], "Use the original solver for a restart.")
         ib_require((old/"checkpoint.json").is_file(), "No successful parameter trial to restart from.")
-        warm = json.loads((old/"checkpoint.json").read_text(encoding="utf-8"))["values"]
+        checkpoint = json.loads((old/"checkpoint.json").read_text(encoding="utf-8"))
+        if "snapshot_id" in record or "checksum" in checkpoint:
+            signature = checkpoint.pop("checksum", None)
+            ib_require(hashlib.sha256(ib_json(checkpoint).encode()).hexdigest() == signature and
+                       checkpoint["manifest_digest"] == ib_file_sha(old/"manifest.json"),
+                       "The best-parameter checkpoint changed or belongs to another run.")
+        warm = checkpoint["values"]
         ib_require(spec["settings"]["mode"] == "fit", "Restart is available for fitted studies.")
     if run:
         python = ib_runner_python(node)
@@ -279,10 +300,16 @@ def ib_finished(node, check=True):
     status = ib_read_status(folder)
     ib_require(status.get("state") == "complete", status["message"])
     if check:
-        ib_verify_inputs(node, folder)
+        record, _ = ib_verify_inputs(node, folder)
+    else:
+        record = json.loads((folder/"manifest.json").read_text(encoding="utf-8"))
     result = folder/"results.json"
     ib_require(ib_file_sha(result) == status["result_digest"], "Saved results changed. Check the run folder.")
     data = json.loads(result.read_text(encoding="utf-8"))
+    ib_require(data["study_digest"] == record["digest"], "These results belong to another study.")
+    if "snapshot_id" in record or data.get("manifest_digest"):
+        ib_require(data.get("manifest_digest") == ib_file_sha(folder/"manifest.json"),
+                   "These results belong to a different run or the manifest changed.")
     return folder, data, status
 
 
@@ -326,6 +353,9 @@ def ib_report_button(kwargs):
     node = kwargs["node"]
     try:
         root, data, status = ib_finished(node, check=False)
+        for name, digest in data.get("exports", {}).items():
+            ib_require(Path(name).name == name and name.endswith(".csv") and
+                       ib_file_sha(root/name) == digest, f"Report data changed after completion. Check {name}.")
         report = root/"report.html"
         ib_require(ib_file_sha(report) == status["report_digest"], "The report changed after completion.")
         if hou.isUIAvailable():

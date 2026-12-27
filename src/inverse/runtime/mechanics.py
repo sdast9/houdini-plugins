@@ -96,6 +96,18 @@ class IBMaterials:
                 raise IBInputError("Unknown fiber frame.")
             self.fiber_bases[name] = (mask, base, cross)
 
+    def stress_scale(self, physical):
+        """A matrix stress scale in native units, independent of the force display unit."""
+        scales = []
+        for name, law, _, _ in self.layers:
+            if law == "mr":
+                scales.append(6.*(physical[name+".c1"]+physical[name+".c2"]))
+            elif law == "ogden":
+                scales.append(3.*physical[name+".mu"])
+            else:
+                scales.append(physical[name+".E"])
+        return min(scales)
+
     def fiber_fields(self, physical):
         if not self.fiber_bases:
             return []
@@ -192,7 +204,10 @@ class IBParameters:
         self.bounds = np.array(self.bounds, dtype=float).reshape(-1, 2)
         self.box = self.bounds.copy()
         self.box[self.logs] = np.log(self.box[self.logs])
-        self.width = self.box[:, 1]-self.box[:, 0]
+        with np.errstate(over="ignore"):
+            self.width = self.box[:, 1]-self.box[:, 0]
+        ib_require(np.all(np.isfinite(self.width) & (self.width > 0)),
+                   "Adjust variable bounds. Each interval needs a finite, positive width on its search scale.")
         for link in links:
             a, b = link["first"], link["second"]
             ib_require(a in self.initial and b in self.initial and a != b and (a in taken or b in taken)
@@ -218,20 +233,6 @@ class IBParameters:
     def penalty(self, values):
         return [(values[p]-mu)/sd for p, mu, sd in self.priors] + [
             (values[a]-values[b])/sd for a, b, sd in self.links]
-
-
-def ib_components(mesh):
-    if not hasattr(mesh, "components"):
-        p = np.arange(mesh.n)
-        while True:
-            low = p[mesh.c].min(axis=1)
-            if np.all(p[mesh.c] == low[:, None]):
-                break
-            np.minimum.at(p, mesh.c, low[:, None])
-            while np.any(p != p[p]):
-                p = p[p]
-        mesh.components = p
-    return mesh.components
 
 
 def ib_boundary_field(row, ids, mesh, units):
@@ -289,7 +290,8 @@ class IBCase:
         self.controlled[:, mesh.d:] = True
         self.parts = []
         self.dof = []
-        self.kind = raw["kind"]
+        self.kind = raw["kind"].strip().lower()
+        ib_require(self.kind != "fixed", "Use a load or motion as the primary experiment. Add fixed supports separately.")
         self.region = raw["region"].lower().strip()
         self.follow = False
         for row in [raw] + [dict(kind="fixed", region=r) for r in raw.get("support", "xmin").split(",")
@@ -348,7 +350,7 @@ class IBCase:
 
     def _rigid_motion(self):
         mesh = self.mesh
-        p = ib_components(mesh)
+        p = mesh.components
         for root in np.unique(p):
             ids, dim = np.nonzero((p[:, None] == root) & self.controlled[:, :mesh.d])
             if len(ids) < (3 if mesh.d == 2 else 6):
@@ -361,29 +363,30 @@ class IBCase:
             ib_require(np.linalg.matrix_rank(a) == a.shape[1],
                        f"{self.name} leaves a rigid translation or rotation free near node {root}.")
 
-    def boundary(self, physical, directory=None):
+    def boundary(self, physical, directory=None, incremental=False):
         d = self.mesh.d
         blocks = {"rhs": [0.]*d}
         vals = []
-        tags = []
+        tags, nodal = {}, {}
+
+        def tag(point):
+            return tags.setdefault(int(point), len(self.parts)+1+len(tags))
+
         for i, part in enumerate(self.parts):
             k = part["kind"]
             val = physical.get(self.name+".load", self.amplitude) if i == 0 else part["value"]
             if k == "tracked":
                 value = val*part["field"]
                 for point, v in zip(part["nodes"], value):
-                    new_id = len(self.parts)+1+len(tags)
-                    tags.append((new_id,int(point)))
                     blocks.setdefault("dirichlet_boundary", []).append(
-                        dict(id=new_id, value=v[:d].tolist(), dimension=part["dims"][:d].tolist()))
+                        dict(id=tag(point), value=v[:d].tolist(), dimension=part["dims"][:d].tolist()))
                 vals.append(value)
                 continue
             if k == "nodal":
                 value = val*part["field"]
-                name = f"node_forces_{i+1}.txt"
-                blocks.setdefault("nodal_neumann_boundary", []).append(name)
-                if directory is not None:
-                    np.savetxt(directory/name, np.c_[part["nodes"],value[:,:d]],fmt="%d"+" %.17g"*d)
+                # PolyFEM takes the first file match per node. Sum shared edge/corner loads once.
+                for node, v in zip(part["nodes"], value):
+                    nodal[int(node)] = nodal.get(int(node), 0.) + v[:d]
                 vals.append(value)
                 continue
             if k == "pressure":
@@ -403,11 +406,19 @@ class IBCase:
                     data = {"value": value[:d].tolist()}
             blocks.setdefault(target, []).append(dict(id=part["tag"], **data))
             vals.append(value)
+        if nodal:
+            if incremental:
+                blocks["nodal_neumann_boundary"] = [dict(id=tag(n), value=v.tolist()) for n, v in nodal.items()]
+            else:
+                blocks["nodal_neumann_boundary"] = ["node_forces.txt"]
+                if directory is not None:
+                    np.savetxt(directory/"node_forces.txt", [[n, *v] for n, v in nodal.items()],
+                               fmt="%d"+" %.17g"*d)
         if tags and directory is not None:
-            np.savetxt(directory/"controlled_nodes.txt", tags, fmt="%d")
+            np.savetxt(directory/"controlled_nodes.txt", [(i, n) for n, i in tags.items()], fmt="%d")
         return blocks, vals
 
-    def reactions(self, u, elastic, vals, tolerance, pressure=None):
+    def reactions(self, u, elastic, vals, tolerance, pressure=None, stress_scale=0.):
         """Recover grip-on-specimen force. Include distributed loads even at constrained nodes."""
         mesh = self.mesh
         free = ~self.controlled
@@ -434,14 +445,22 @@ class IBCase:
             work_scale += float(np.linalg.norm(total, axis=1).sum())
             np.add.at(applied, faces, total[:, None, :]/mesh.d)
         if self.follow and pressure is not None:
-            reference = max(float(np.linalg.norm(follower)), 1.e-14)
+            reference = max(float(np.linalg.norm(follower)), np.finfo(float).tiny)
             if np.linalg.norm(mesh.thickness*pressure-follower) > 1.e-7*reference:
                 raise IBSolveError(f"{self.name} pressure export disagrees with the current surface load. "
                                    "Check the pressure sign, mesh order and solver revision.")
         internal = elastic * mesh.thickness
         net = internal + applied
+        # A zero load and exactly zero displacement give zero analytic stress for every supported law.
+        # Discard only roundoff in that state. A corrupt force field must still fail, even at rest.
+        if not np.any(u) and not any(np.any(v) for v in vals):
+            scale = stress_scale * mesh.span.max()**(mesh.d-1) * mesh.thickness
+            residual = float(np.linalg.norm(internal))
+            if not np.isfinite(residual) or residual > 256.*np.finfo(float).eps*scale:
+                raise IBSolveError(f"{self.name} has nonzero internal forces in an unloaded resting state.")
+            return np.zeros_like(net), 0.
         scale = max(work_scale, float(np.linalg.norm(net*self.controlled, axis=1).sum()),
-                    float(np.linalg.norm(internal)), 1e-14)
+                    float(np.linalg.norm(internal)), np.finfo(float).tiny)
         balance = max(float(np.linalg.norm(net[free])), float(np.linalg.norm(internal.sum(axis=0))))/scale
         if not np.isfinite(balance) or balance > tolerance:
             raise IBSolveError(f"{self.name} failed independent force balance ({balance:.3g} relative, "

@@ -82,7 +82,8 @@ def ib_guide(kwargs):
         "attributes. A channel can mix components. Leave missing readings blank. Set uncertainty "
         "in the same units as the readings. Define image coordinates on Registration.\n\n"
         "4. Use Fit to choose a few coefficients and physical limits. Check Sensitivity before "
-        "fitting an uncertain combination. Then choose Fit Parameters, Check Setup and Run Background.\n\n"
+        "fitting an uncertain combination. Then choose Fit Parameters, Check Setup and Run Background. "
+        "For a difficult load, try four Load Increments on Solver and compare with eight.\n\n"
         "5. Open Results and View Report. Check error, rank, alternative starts, held-out cases "
         "and mesh sensitivity. Reproduce the experiment before interpreting tissue properties.\n\n"
         "The help card includes input conventions, examples and restrictions.")

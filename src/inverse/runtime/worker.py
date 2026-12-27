@@ -17,19 +17,28 @@ def ib_snapshot(folder, spec, arrays, binary, engine, template, extras=None, war
     ib_atomic(inp/"engine.py", engine)
     ib_atomic(inp/"template.html", template)
     files = {p.name: ib_file_sha(p) for p in inp.iterdir() if p.is_file()}
-    ib_save(folder/"manifest.json", dict(schema=1, digest=ib_digest(spec, arrays), files=files, binary=str(binary),
+    ib_save(folder/"manifest.json", dict(schema=1, snapshot_id=os.urandom(16).hex(),
+                                         digest=ib_digest(spec, arrays), files=files, binary=str(binary),
                                          solver=ib_file_sha(binary), sources=extras or [], warm=warm))
     ib_atomic(folder/"setup.txt", study.summary()+"\n")
     ib_save(folder/"status.json", dict(state="prepared", message="Checked and written. Ready to run.", updated=time.time()))
     return study
 
 
+_IB_INPUTS = ("study.json", "mesh.npz", "build.json", "engine.py", "template.html")
+
+
+def ib_check_files(folder, record):
+    for name in _IB_INPUTS:
+        ib_require(ib_file_sha(folder/"input"/name) == record["files"][name],
+                   f"Changed run input {name}. Create a new run.")
+
+
 def ib_restore(folder, verify=True):
     inp = folder/"input"
     record = json.loads((folder/"manifest.json").read_text(encoding="utf-8"))
     if verify:
-        for name in ("study.json", "mesh.npz", "build.json", "engine.py", "template.html"):
-            ib_require(ib_file_sha(inp/name) == record["files"][name], f"Changed run input {name}. Create a new run.")
+        ib_check_files(folder, record)
     spec = json.loads((inp/"study.json").read_text(encoding="utf-8"))
     with np.load(inp/"mesh.npz", allow_pickle=False) as archive:
         arrays = {k: archive[k] for k in archive.files}
@@ -44,8 +53,19 @@ def ib_worker(folder, binary):
     try:
         info = json.loads(status.read_text(encoding="utf-8"))
         ib_require(info["state"] in ("prepared", "starting"), "This study has already been run.")
+        # Only the first worker may touch status, trials, checkpoints and results.
+        with (folder/"worker.started").open("x", encoding="ascii") as f:
+            f.write(str(os.getpid()))
+    except (ValueError, KeyError, OSError, TypeError) as exc:
+        print(f"Cannot start this snapshot. {exc}", file=sys.stderr)
+        return 1
+    try:
         ib_save(status, dict(state="running", message="Verifying inputs and solver", pid=os.getpid(), updated=time.time()))
+        manifest = ib_file_sha(folder/"manifest.json")
         record, study = ib_restore(folder)
+        template = (folder/"input"/"template.html").read_bytes()
+        ib_require(hashlib.sha256(template).hexdigest() == record["files"]["template.html"],
+                   "Changed report template. Create a new run.")
         ib_require(ib_file_sha(binary) == record["solver"], "The chosen PolyFEM executable changed.")
         if record.get("warm") is not None:
             warm = record["warm"]
@@ -60,14 +80,21 @@ def ib_worker(folder, binary):
         profile = search.profile()
         noise = search.noise_refits()
         search.guard()
-        data = ib_final(search, reason, diagnostics, profile,
-                        (folder/"input"/"template.html").read_text(encoding="utf-8"), noise=noise)
+        ib_check_files(folder, record)
+        data = ib_final(search, reason, diagnostics, profile, template.decode("utf-8"), noise=noise, pending=True)
         search.guard()
         ib_require(ib_file_sha(binary) == record["solver"], "Solver changed during fitting. Recheck the run.")
-        result_hash = ib_file_sha(folder/"results.json")
+        ib_require(ib_file_sha(folder/"manifest.json") == manifest == search.manifest_digest,
+                   "Run manifest changed while solving. Create a new run.")
+        ib_check_files(folder, record)
+        result_hash = ib_file_sha(folder/"results.pending")
+        report_hash = ib_file_sha(folder/"report.pending")
+        search.guard()
+        os.replace(folder/"results.pending", folder/"results.json")
+        os.replace(folder/"report.pending", folder/"report.html")
         warning = "   Review warnings." if data["warnings"] else ""
         search.progress(f"Complete   •   {reason}   •   {search.calls} solves."+warning, "complete",
-                        result_digest=result_hash, report_digest=ib_file_sha(folder/"report.html"))
+                        result_digest=result_hash, report_digest=report_hash)
         return 0
     except Exception as exc:
         state = "cancelled" if isinstance(exc, IBStopped) else "failed"

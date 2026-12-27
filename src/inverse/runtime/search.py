@@ -39,6 +39,8 @@ class IBEvaluation:
 class IBSearch:
     def __init__(self, study, binary, folder):
         self.study, self.binary, self.folder = study, Path(binary), Path(folder)
+        manifest = self.folder/"manifest.json"
+        self.manifest_digest = ib_file_sha(manifest) if manifest.is_file() else None
         self.options = study.settings
         self.par = study.parameters
         self.calls = self.failures = self.evaluations = self.iterations = 0
@@ -72,7 +74,8 @@ class IBSearch:
     def _run(self, case, values, directory, final=False):
         self.guard()
         if not final and self.calls >= self.options["limit"]:
-            raise IBBudget("Search solve budget reached. Review or restart from the best parameters.")
+            raise IBBudget("Search solve budget reached. The best estimate may still be the starting point. "
+                           "Increase Search Solve Budget and use Restart from Best.")
         self.calls += 1
         self.progress(f"{self.stage}  ·  {case.name}  ·  solve {self.calls}")
         return ib_solve(self.study, case, values, directory, self.binary, self.cancel)
@@ -133,8 +136,10 @@ class IBSearch:
         with (self.folder/"history.jsonl").open("a", encoding="utf-8") as log:
             log.write(ib_json(item)+"\n")
         if save:
-            ib_save(self.folder/"checkpoint.json", dict(values=result.values, objective=result.cost,
-                                                       solves=self.calls, start=self.start_id, step=local_step))
+            best = dict(values=result.values, objective=result.cost, solves=self.calls, start=self.start_id,
+                        step=local_step, manifest_digest=self.manifest_digest)
+            best["checksum"] = hashlib.sha256(ib_json(best).encode()).hexdigest()
+            ib_save(self.folder/"checkpoint.json", best)
 
     def jacobian(self, pt, *, central=False, fixed=None):
         """Differentiate raw normalized residuals. Robust weights are frozen only for a trial step."""
@@ -272,6 +277,8 @@ class IBSearch:
         try:
             matrix = self.jacobian(self.best, central=True)[:int(self.study.fit.sum())]
         except (IBBudget, IBSolveError) as exc:
+            if self.options["mode"] == "sensitivity":
+                raise IBSolveError("Sensitivity incomplete. "+str(exc)) from exc
             self.notices.append("Sensitivity incomplete. "+str(exc))
             return {}
         # Information from measured data only. Priors, balancing and robust weights are excluded.
