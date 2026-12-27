@@ -2,7 +2,7 @@
 
 import hou
 
-from .helpers import READ_ONLY
+from .helpers import READ_ONLY, _callback, _menu_script
 
 
 def build_probe_tab():
@@ -35,6 +35,38 @@ def build_probe_tab():
              "reference comparison.")
     probe_readout.setConditional(hou.parmCondType.DisableWhen, READ_ONLY)
     probe.addParmTemplate(probe_readout)
+    saved = hou.FolderParmTemplate("saved_probes", "Named Probes", folder_type=hou.folderType.Simple)
+    saved.addParmTemplate(hou.StringParmTemplate(
+        "probe_label", "Name", 1, join_with_next=True,
+        help="Choose a label or use the block and point number. Saved points travel with the HIP."))
+    saved.addParmTemplate(hou.ButtonParmTemplate(
+        "save_probe", "Save Point", **_callback("save_point"),
+        help="Keep this point's original ID, body and mesh identity before clipping."))
+    saved.addParmTemplate(_menu_script(hou.StringParmTemplate(
+        "saved_probe", "Saved Point", 1, menu_type=hou.menuType.Normal,
+        help="The saved point to recall or remove. Switch Source Block to inspect other blocks."),
+        "saved_probe_menu"))
+    saved.addParmTemplate(hou.ButtonParmTemplate(
+        "recall_probe", "Recall", join_with_next=True, **_callback("recall_point"),
+        help="Recall this point on the same block and ordered mesh."))
+    saved.addParmTemplate(hou.ButtonParmTemplate(
+        "remove_probe", "Remove", **_callback("remove_point"),
+        help="Remove the selected bookmark from this node."))
+    saved.addParmTemplate(hou.StringParmTemplate(
+        "probe_history_path", "History File", 1,
+        string_type=hou.stringParmType.FileReference, file_type=hou.fileType.Any,
+        tags={"filechooser_pattern": "*.csv", "filechooser_mode": "write"},
+        help="Leave blank for probe_history.csv beside the current PVD."))
+    saved.addParmTemplate(hou.ButtonParmTemplate(
+        "export_probe_history", "Export Probe Histories", **_callback("export_probe_history"),
+        help="Stream the selected field over time for all saved points in this block. "
+             "Includes the reference, change, time gap and missing-data notes. "
+             "Ignores visibility and clipping. Unmatched points stay blank."))
+    status = hou.StringParmTemplate("probe_history_status", "History", 1, default_value=("",),
+                                   tags={"editor": "1", "editorlines": "1-3"})
+    status.setConditional(hou.parmCondType.DisableWhen, READ_ONLY)
+    saved.addParmTemplate(status)
+    probe.addParmTemplate(saved)
     return probe
 
 

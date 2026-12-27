@@ -42,6 +42,10 @@ def _percent_reference(node, comparison=None):
 def legend_title_text(node, comparison=None):
     primary = _source_block_token(node)
     prefix = f"{primary} - " if _requested_overlays(node) else ""
+    if _linked(node):
+        mode = _menu_token(node, "reference_mode")
+        prefix += {"absolute": "Absolute difference - ", "percent": "Change - "}.get(
+            mode, "Difference - ")
     custom = node.evalParm("legend_title").strip()
     if custom:
         return prefix + custom

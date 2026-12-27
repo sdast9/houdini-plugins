@@ -22,7 +22,7 @@ _REFERENCE_CACHE_SIZE = 8
 
 def _reference_reduced(node, path, block, field, reduction):
     """Reference topology and reduced field, or (None, None)."""
-    if not node.evalParm("reference_enable"):
+    if not node.evalParm("reference_enable") or _linked(node):
         return None, None
     step = frame_step(node, node.evalParm("reference_frame"))
     pvd_key = (_file_key(path), _frame_signature(path, step))
@@ -202,7 +202,7 @@ def _scan_key(node, path):
             bool(node.evalParm("smooth_field")), _source_block_token(node),
             bool(node.evalParm("reference_enable")),
             frame_step(node, node.evalParm("reference_frame")),
-            _menu_token(node, "reference_mode"),
+            _menu_token(node, "reference_mode"), _comparison_source_key(node, path),
             node.evalParm("visible_bodies").strip())
 
 
@@ -264,6 +264,8 @@ def _scan_frames(node, path, frames=None):
     reduction = _menu_token(node, "color_reduction")
     block = _source_block_token(node)
     comparing = bool(node.evalParm("reference_enable"))
+    linked = comparing and _linked(node)
+    first = _readback_first(path)
     try:
         reference_topo, reference_reduced = _reference_reduced(
             node, path, block, field, reduction)
@@ -276,6 +278,9 @@ def _scan_frames(node, path, frames=None):
     geometry_key = None
     for frame in (range(len(entries)) if frames is None else frames):
         timestep = entries[frame][0]
+        if frame < first:
+            yield frame, timestep, None
+            continue
         try:
             mesh = load_block(path, frame, block, fallback=False)
         except Exception:
@@ -287,10 +292,18 @@ def _scan_frames(node, path, frames=None):
         matched = (comparing and reference_reduced is not None
                    and mesh["topo_key"] == reference_topo
                    and len(mesh["points"]) == len(reference_reduced))
-        if comparing and not matched and frames is None:
+        if linked:
+            try:
+                a, b, _, _, _, _ = _linked_values(node, path, frame, block, mesh, field, reduction)
+                values = _apply_reference(a, b, reference_mode)
+            except (OSError, ET.ParseError, VtuParseError, ValueError, KeyError,
+                    IndexError, TypeError, OverflowError):
+                yield frame, timestep, None
+                continue
+        elif comparing and not matched and frames is None:
             yield frame, timestep, None
             continue
-        if matched:
+        elif matched:
             values = _scan_reduced(node, mesh, field, reduction)
             if values is not None:
                 values = _apply_reference(
@@ -524,6 +537,15 @@ def _overlay_rows(asset, mesh, positions, limit, field):
     return rows[np.sort(first)], count
 
 
+def _overlay_cache_key(asset, path, key, field):
+    limit = int(asset.evalParm("multi_marker_limit"))
+    if (0 < limit <= 4096 and asset.evalParm("cache")
+            and not asset.evalParm("clip_mode")
+            and not asset.evalParm("visible_bodies").strip()):
+        return (os.path.abspath(path), key, field, asset.evalParm("show_deformed"), limit)
+    return None
+
+
 def _overlay_data(asset, path, file, field):
     """Cache only compact, uncolored samples, never views into full meshes.
 
@@ -533,14 +555,10 @@ def _overlay_data(asset, path, file, field):
     """
     limit = int(asset.evalParm("multi_marker_limit"))
     deformed = asset.evalParm("show_deformed")
-    cacheable = (0 < limit <= 4096 and asset.evalParm("cache")
-                 and not asset.evalParm("clip_mode")
-                 and not asset.evalParm("visible_bodies").strip())
-    if cacheable:
-        key = (os.path.abspath(path), _file_key(file), field, deformed, limit)
-        if key in _OVERLAY_SAMPLE_CACHE:
-            _OVERLAY_SAMPLE_CACHE.move_to_end(key)
-            return _OVERLAY_SAMPLE_CACHE[key]
+    key = _overlay_cache_key(asset, path, _file_key(file), field)
+    if key in _OVERLAY_SAMPLE_CACHE:
+        _OVERLAY_SAMPLE_CACHE.move_to_end(key)
+        return _OVERLAY_SAMPLE_CACHE[key]
     mesh = read_mesh_cached(file)
     positions, at_rest = _overlay_positions(mesh, deformed)
     rows, count = _overlay_rows(asset, mesh, positions, limit, field)
@@ -553,7 +571,7 @@ def _overlay_data(asset, path, file, field):
         if values.ndim != 1 and (values.ndim != 2 or values.shape[1] not in (1, 2, 3, 9)):
             raise ValueError("unsupported field shape")
     data = positions[rows], rows, count, values, at_rest, len(positions)
-    if cacheable:
+    if key is not None:
         _OVERLAY_SAMPLE_CACHE[key] = data
         if len(_OVERLAY_SAMPLE_CACHE) > 48:
             _OVERLAY_SAMPLE_CACHE.popitem(last=False)
@@ -656,12 +674,16 @@ def _overlay_samples(asset, path, file, name):
 def cook_multi_blocks(node):
     """Build each optional layer independently and retain useful siblings."""
     geo = node.geometry()
+    # Copy to Points still needs its piece key when no samples survive a
+    # body filter or slice, or all secondary layers are currently hidden.
+    geo.addAttrib(hou.attribType.Point, "pvd_block", "")
     asset = node.parent()
     path = asset.evalParm("PVD_file")
     wanted = _requested_overlays(asset)
     if not path or not wanted:
         return
     step = entry_index(asset)
+    _take_ahead(asset, path, step, "layers", wanted)
     lines = []
     keys = []
     warnings = []
@@ -681,6 +703,7 @@ def cook_multi_blocks(node):
             warning = f"{name} skipped - {detail}"
             lines.append(warning)
             warnings.append(warning)
+    _read_next(asset, path, step, "layers", wanted)
     geo.addAttrib(hou.attribType.Global, "readpvd_layer_status", "")
     geo.setGlobalAttribValue("readpvd_layer_status", "\n".join(lines))
     geo.addAttrib(hou.attribType.Global, "readpvd_layer_keys", "")

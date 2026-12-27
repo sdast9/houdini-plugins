@@ -183,10 +183,24 @@ def build_network(asset):
         "dataepoch", "dataepoch", 1))
     multi_blocks.parm("dataepoch").setExpression(
         'ch("../data_epoch")', hou.exprLanguage.Hscript)
-    markers = wrangle("block_markers", 2, "block_markers.vex", multi_blocks)
-    # A primary ramp edit must not rebuild any marker. Size against the
-    # uncut rest topology so the same samples stay stable across frames.
-    markers.setNextInput(topo)
+    # Build the four open/shaded shapes once. Native copying avoids emitting
+    # hundreds of thousands of VEX addpoint/addprim calls on every frame.
+    symbols = asset.createNode("python", "block_templates")
+    symbols.parm("python").set(scripts.BLOCK_TEMPLATES_SOP_CODE)
+    shapes = wrangle("block_shapes", 2, "block_markers.vex", symbols)
+    sizes = wrangle("block_sizes", 2, "block_sizes.vex", multi_blocks)
+    sizes.setNextInput(topo)
+    copies = asset.createNode("copytopoints::2.0", "block_marker_copies")
+    copies.setNextInput(shapes)
+    copies.setNextInput(sizes)
+    copies.setParms({"useidattrib": 1, "idattrib": "pvd_block",
+                     "useimplicitn": 0, "targetattribs": 1})
+    copies.setParms({"applyattribs1": "Cd readpvd_*"})
+    # Copy to Points carries all template groups, even for the primary
+    # block and hidden layers. Only prune groups on this decorative branch.
+    markers = asset.createNode("groupdelete", "block_markers")
+    markers.setNextInput(copies)
+    markers.setParms({"deletions": 0, "removegrp": 1})
 
     # Only primary faces can form a clip cap, including during a thin slice.
     # The topology stage keeps every element face and groups the interior
@@ -291,9 +305,26 @@ def build_network(asset):
     multi_switch = append_display("multi_block_switch", display_blocks,
                                   (markers,), 'ch("../show_multi_blocks")')
 
+    # Optional playback cache after the data, deformation, coloring and
+    # clipped marker streams. The scene legends remain live. Use Houdini
+    # frames here: animated display controls need not follow step mapping.
+    measure = asset.createNode("python", "measure_view")
+    measure.parm("python").set(scripts.MEASURE_VIEW_SOP_CODE)
+    measure.setNextInput(multi_switch)
+    view_cache = asset.createNode("cache", "view_cache")
+    view_cache.setNextInput(measure)
+    view_cache.parm("maxframes").setExpression(
+        "hou.pwd().parent().hdaModule().cache_frame_limit(hou.pwd())",
+        hou.exprLanguage.Python)
+    view_switch = asset.createNode("switch", "view_switch")
+    view_switch.parm("input").setExpression(
+        'ch("../cache") && ch("../cache_view") && !ch("../follow_running")')
+    view_switch.setNextInput(multi_switch)
+    view_switch.setNextInput(view_cache)
+
     # Compatibility alias retained for existing callbacks/tools.
     out_src = asset.createNode("null", "OUT_color_source")
-    out_src.setNextInput(multi_switch)
+    out_src.setNextInput(view_switch)
 
     # Renderable scene-space legend. The color bar, tick marks, per-tick
     # numeric labels, and title are all generated in Python (cook_scene_legend)

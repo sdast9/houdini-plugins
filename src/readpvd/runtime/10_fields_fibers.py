@@ -166,6 +166,7 @@ _RESERVED_FIELD_NAMES = {
     "pscale", "scale", "up", "width",
     "rest", "for_color", "coincident_id", "coincident_rep", "pvd_block",
     "source_cell_index", "source_cell_family", "reference_comparison",
+    "readpvd_current_value", "readpvd_reference_value", "readpvd_point",
     "green_lagrange", "almansi", "hencky", "infinitesimal", "cauchy",
     *DERIVED_FIELD_REQUIREMENTS,
 }

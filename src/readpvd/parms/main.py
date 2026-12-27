@@ -174,14 +174,37 @@ def build_main_tab():
              "out as the cache fills. Reference data and overlays may need "
              "other files. Use Preload Playback to prepare a short interval, "
              "or turn this off to release the frame cache."))
+    ahead = hou.ToggleParmTemplate(
+        "read_ahead", "Read Ahead", default_value=True,
+        script_callback="hou.phm().change_read_ahead(kwargs)",
+        script_callback_language=hou.scriptLanguage.Python,
+        help="Prepare one neighboring step in the background after showing "
+             "step zero or moving in sequence. Skips small steps, low memory "
+             "and live simulations. Uses up to 512 MiB for the next primary "
+             "mesh and 192 MiB for layers outside the frame cache, plus "
+             "temporary decoding space. Turn off to reduce background reads.")
+    ahead.setConditional(hou.parmCondType.DisableWhen,
+                         "{ cache == 0 } { follow_running == 1 }")
+    main.addParmTemplate(ahead)
+    keep_view = hou.ToggleParmTemplate(
+        "cache_view", "Cache Finished Views", default_value=False,
+        script_callback="hou.phm().toggle_view_cache(kwargs)",
+        script_callback_language=hou.scriptLanguage.Python,
+        help="For short loops, also cache each fully colored Houdini frame, "
+             "including layers, clipping and glyphs. Shares Cache Memory Limit "
+             "with imported steps, so fewer frames fit. Display edits rebuild "
+             "the view. Turn off for long simulations or frequent style edits.")
+    keep_view.setConditional(hou.parmCondType.DisableWhen,
+                             "{ cache == 0 } { follow_running == 1 }")
+    main.addParmTemplate(keep_view)
     cache_limit = hou.FloatParmTemplate(
         "cache_memory_gb", "Cache Memory Limit (GB)", 1,
         default_value=(0.0,), min=0.0, max=512.0,
         help="Estimated budget for cached frames. A new node starts at the "
              "system memory available when it was created. Zero uses half "
-             "of physical memory. The largest frame measured since Clear Cache "
-             "sets the estimated capacity. Houdini drops the oldest frames "
-             "first and keeps at least one. Parsed files and other Houdini "
+             "of physical memory. The largest imported step and optional finished "
+             "view since Clear Cache set the estimated capacity. Houdini drops "
+             "old frames and keeps at least one per active cache. Parsed files and other Houdini "
              "nodes also use memory. Lower this if other programs need room.")
     cache_limit.setConditional(hou.parmCondType.DisableWhen, "{ cache == 0 }")
     main.addParmTemplate(cache_limit)

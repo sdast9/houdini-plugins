@@ -82,10 +82,11 @@ def export_sideset_menu(kwargs):
 
 
 def _short_sideset_label(entry, geometries):
+    title = f" [{entry['name']}]" if entry.get("name") else ""
     if geometries <= 1:
-        return f"Sideset {entry.get('sideset', '?')}"
+        return f"Sideset {entry.get('sideset', '?')}{title}"
     return f"Geometry {entry.get('geometry', '?')} sideset " \
-           f"{entry.get('sideset', '?')}"
+           f"{entry.get('sideset', '?')}{title}"
 
 
 def _region_definition(node, index):
@@ -213,7 +214,7 @@ def region_members(node, region, mesh, topology, identity, pvd_path):
         geometries = len({e.get("geometry") for e in sets
                           if e.get("kind") != "obstacle"})
         label = _short_sideset_label(entry, geometries)
-        chosen = _force_nodes(_file_key(scene_record_path(pvd_path)), mesh,
+        chosen = _force_nodes(_force_record_key(pvd_path), mesh,
                               sets, [int(region["sideset"])])
         members, looked_for, missing = chosen[int(region["sideset"])]
         if missing:

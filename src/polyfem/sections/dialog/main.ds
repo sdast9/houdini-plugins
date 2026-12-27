@@ -120,6 +120,16 @@
             parmtag { "script_callback_language" "python" }
         }
         parm {
+            name    "run_monitor"
+            label   "Run Monitor"
+            type    button
+            joinnext
+            default { "0" }
+            help    "Follow the latest recorded nonlinear steps, gradient norms, active contacts, solver memory and timing. Updates once per second while open. Linear runs can have no nonlinear records."
+            parmtag { "script_callback" "hou.phm().run_monitor(kwargs)" }
+            parmtag { "script_callback_language" "python" }
+        }
+        parm {
             name    "show_log"
             label   "Show Log"
             type    button
@@ -135,7 +145,7 @@
             type    button
             default { "0" }
             help    "Show this run's results: creates a Read PVD node next to this one the first time (and reuses it afterwards), loads output/<PolyFEM file name>.pvd, sets the playbar to its time steps and frames the viewport on it. Works while the run is still going (press again to pick up new steps)."
-            parmtag { "script_callback" "hou.phm().open_results(kwargs)" }
+            parmtag { "script_callback" "hou.phm().open_mechanics_results(kwargs)" }
             parmtag { "script_callback_language" "python" }
         }
         parm {

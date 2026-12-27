@@ -4,7 +4,7 @@
 #context: sop
 #internal: writeMSH::2
 
-"""Writes solid tetrahedra to a Gmsh 2.2 text file and passes the input geometry through unchanged."""
+"""Writes a Gmsh mesh, checks its identities and passes the input geometry through unchanged."""
 
 == Quick start ==
 
@@ -15,10 +15,27 @@
 # Choose __File to Save__ and click __Save to MSH__. The mesh is validated
   again before the file is replaced.
 
-__Fix Tet Orientation__ corrects negative tetrahedron orientation for Gmsh and
-PolyFEM. Turn it off to preserve vertex order. Accompanying surface
-polygons are skipped. The output contains only linear tetrahedra,
-even when a higher-order mesh was loaded in MSH Reader.
+== Choose an export ==
+
+* __Tetrahedra__ writes the original MSH 2.2 text format. __Fix Orientation__
+  corrects negative tetrahedron orientation for Gmsh and PolyFEM. Turn it
+  off to preserve vertex order. This mode skips accompanying surface
+  polygons and exports only linear tetrahedra.
+* __Solids + Boundaries__ writes binary MSH 4.1. Use linear tetrahedra or
+  hexahedra with attached exterior triangle or quad faces. In MSH Reader,
+  enable __Import Physical Surfaces__ to include named faces. Use a new
+  filename. Check the report before writing. This export rebuilds entities.
+  __Use Original Precision__ matches unchanged coordinates to the
+  verified MSH Reader source by node ID. Edits remain as supplied. Use
+  __Relocated Source__ if the file moved. Turn off __Use Original Precision__
+  to use the current Houdini positions for every coordinate.
+* __Preserve Original MSH__ checks the original file against MSH Reader's
+  record, including mesh identities and connectivity. Unchanged meshes
+  keep their original bytes, including higher-order nodes. If you moved
+  the original, select it with __Relocated Source__. To change coordinates
+  on supported linear solids, enable __Update Positions__. Keep the
+  original node tags and topology. This mode rejects changes that it
+  cannot preserve or verify.
 
 == Region Attribute ==
 
@@ -30,7 +47,7 @@ name explicitly.
 
 When a mesh came from MSH Reader, choose `msh_physical_tag` to keep
 the original volume tags, including ungrouped 0, and their names from
-`msh_physical_names`. This does not restore boundary groups, higher-order
-connectivity or the original point numbering.
+`msh_physical_names`. In MSH 2.2 this choice only preserves volume regions. To keep
+the original file structure, use __Preserve Original MSH__.
 
 See the [pipeline guide|https://github.com/sdast9/houdini-plugins/blob/main/docs/hdas.md].

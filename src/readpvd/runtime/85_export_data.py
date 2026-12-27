@@ -180,7 +180,7 @@ class _ForceColumns:
         self.sets = [i for i in range(1, len(definitions) + 1)
                      if not chosen or i in chosen]
         self.definitions = definitions
-        self.record_key = _file_key(scene_record_path(pvd_path))
+        self.record_key = _force_record_key(pvd_path)
         self.quantities = [(name, label, dimension) for name, label, dimension
                            in (("reaction", "reaction", "force"),
                                ("contact", "contact force", "force"),
@@ -253,13 +253,32 @@ def export_data(node, progress=None):
         raise ExportError("Add at least one quantity.")
     quantities = [_quantity_definition(node, i)
                   for i in range(1, quantity_count + 1)]
-    mesh = volume_mesh(pvd, steps[0])
-    topology = volume_topology(mesh)
-    identity = _identity(pvd, mesh, topology)
-    regions = []
     definitions = [_region_definition(node, i)
                    for i in range(1, region_count + 1)] or [
         {"index": 1, "kind": "all", "name": "", "only": set()}]
+    binding = _measurement_binding(pvd)
+    named = node.evalParm("export_forces") or any(d["kind"] == "sideset" for d in definitions)
+    if binding and "error" in binding:
+        if named:
+            raise ExportError(binding["error"])
+        binding = None
+
+    def export_mesh(step):
+        if binding and named:
+            try:
+                return _verified_volume(binding, step)
+            except ForceCurveError as exc:
+                raise ExportError(str(exc)) from exc
+        return volume_mesh(pvd, step)
+
+    first = binding["first"] if binding else 0
+    seed = next((s for s in steps if s >= first), None)
+    if seed is None:
+        raise ExportError(f"The selected steps precede this restart. Start at step {first}.")
+    mesh = export_mesh(seed)
+    topology = volume_topology(mesh)
+    identity = _identity(pvd, mesh, topology)
+    regions = []
     for definition in definitions:
         elements, nodes, label, description = region_members(
             node, definition, mesh, topology, identity, pvd)
@@ -284,6 +303,8 @@ def export_data(node, progress=None):
                       if q["field"] != "_volume"
                       and not _is_fiber_quantity(q["field"])}
     for step in probe_order:
+        if step < first:
+            continue
         if not missing_fields:
             break
         info = _display_frame_info(pvd, step).get("Volume", {})
@@ -353,9 +374,24 @@ def export_data(node, progress=None):
             if in_table:
                 rows_time.append((step, time, entry_frame(node, step)))
                 records.append(record)
+            if step < first:
+                if in_table:
+                    unreadable.append((step, "Before this restart"))
+                    forces.add(None)
+                else:
+                    item_unreadable.append((step, "Before this restart"))
+                continue
             try:
-                frame_mesh = mesh if step == steps[0] \
-                    else volume_mesh(pvd, step)
+                frame_mesh = mesh if step == seed else export_mesh(step)
+            except ExportError:
+                if binding and named:
+                    raise
+                if in_table:
+                    unreadable.append((step, "Volume unavailable"))
+                    forces.add(None)
+                else:
+                    item_unreadable.append((step, "Volume unavailable"))
+                continue
             except Exception as exc:  # noqa: BLE001 -- reported below
                 # e.g. the last step of a run that is still writing
                 if in_table:

@@ -459,7 +459,8 @@ def _restore_recorded_sidesets(parent, geo, geo_record, faces_by_id,
                     "faces were found on the current mesh; the recorded "
                     "selection was kept")
         parent.setParms({f"basegroup{geo}_{vol}_{j}": restored,
-                         f"grouptype{geo}_{vol}_{j}": grouptype})
+                         f"grouptype{geo}_{vol}_{j}": grouptype,
+                         f"sideset_label{geo}_{vol}_{j}": _boundary_label(entry.get("label", ""))})
         count = parent.parm(f"Boundary_Condition__{geo}_{vol}_{j}")
         if count is not None:
             count.set(len(recorded_conditions))

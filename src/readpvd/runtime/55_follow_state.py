@@ -160,6 +160,7 @@ def toggle_follow_running(kwargs, restoring=False):
     node = kwargs["node"]
     sid = node.sessionId()
     _stop_following(sid)
+    _cancel_ahead(node.sessionId())
     if not node.evalParm("follow_running"):
         return
     path = node.evalParm("PVD_file").strip()
@@ -253,6 +254,34 @@ def _frame_result(node):
         pass
 
 
+_VIEW_FRAME_BYTES = {}
+
+
+def _cache_views(node):
+    return (node.evalParm("cache") and node.evalParm("cache_view")
+            and not node.evalParm("follow_running"))
+
+
+def _measure_view(sid, geo):
+    size = int(geo.intrinsicValue("memoryusage"))
+    _VIEW_FRAME_BYTES[sid] = max(_VIEW_FRAME_BYTES.get(sid, 0), size)
+
+
+def _combined_frame_bytes(node):
+    sid = node.sessionId()
+    return (_CACHE_FRAME_BYTES.get(sid, 0)
+            + (_VIEW_FRAME_BYTES.get(sid, 0) if _cache_views(node) else 0))
+
+
+def toggle_view_cache(kwargs):
+    node = kwargs["node"]
+    view = node.node("view_cache")
+    if view is not None:
+        view.parm("clear").pressButton()
+    _VIEW_FRAME_BYTES.pop(node.sessionId(), None)
+    _VIEW_CONTENTS.pop(node.sessionId(), None)
+
+
 def clear_cache(kwargs=None):
     """Flush the cooked-frame cache (cache1). Never moves the playbar.
 
@@ -261,6 +290,8 @@ def clear_cache(kwargs=None):
     receiving later asset rebuilds.
     """
     node = hou.pwd() if kwargs is None else kwargs["node"]
+    _cancel_ahead(node.sessionId())
+    toggle_view_cache({"node": node})
     cache_node = node.node("cache1")
     if cache_node is not None:
         cache_node.parm("clear").pressButton()
@@ -288,9 +319,10 @@ def toggle_cache(kwargs):
 
 def release_instance(sid):
     """Release only the deleted reader's state. File caches serve other readers."""
+    _cancel_ahead(sid)
     _stop_following(sid)
     _CACHE_CLEARED.discard(sid)
-    for cache in (_COOKED_FRAMES, _CACHE_CONTENTS, _CACHE_FRAME_BYTES, _FORCE_CURVES,
+    for cache in (_COOKED_FRAMES, _CACHE_CONTENTS, _VIEW_CONTENTS, _CACHE_FRAME_BYTES, _VIEW_FRAME_BYTES, _FORCE_CURVES,
                   _AUTOPLACED_LEGEND, _AUTOPLACED_GNOMON):
         cache.pop(sid, None)
     chart = _CHART_WINDOWS.pop(sid, None)
@@ -348,10 +380,13 @@ def cache_frame_limit(cache_node):
     source = cache_node.input(0)
     if source is not None and not source.needsToCook():
         try:
-            _measure_cache_frame(key, source.geometry())
+            if cache_node.name() == "view_cache":
+                _measure_view(key, source.geometry())
+            else:
+                _measure_cache_frame(key, source.geometry())
         except hou.Error:
             pass
-    size = _CACHE_FRAME_BYTES.get(key)
+    size = _combined_frame_bytes(asset)
     if not size:
         return CACHE_FRAME_CEILING
     return int(max(1, min(CACHE_FRAME_CEILING,
@@ -361,10 +396,11 @@ def cache_frame_limit(cache_node):
 # Last frames/memory the Cache SOP reported, per asset instance, and the
 # instances whose cache was cleared since their last new frame.
 _CACHE_CONTENTS = {}
+_VIEW_CONTENTS = {}
 _CACHE_CLEARED = set()
 
 
-def _cache_contents(node, cache_node):
+def _cache_contents(node, cache_node, *, view=False):
     """(frames cached, memory text) as the Cache SOP reports them.
 
     Reading the info tree of a node that needs to cook would cook it (and,
@@ -372,18 +408,19 @@ def _cache_contents(node, cache_node):
     reports the last known contents instead.
     """
     key = node.sessionId()
+    history = _VIEW_CONTENTS if view else _CACHE_CONTENTS
     if cache_node.needsToCook():
         if key in _CACHE_CLEARED:
             return 0, "0 B"
-        return _CACHE_CONTENTS.get(key)
+        return history.get(key)
     try:
         rows = dict(cache_node.infoTree(verbose=False).branches()[
             "Cache SOP Info"].rows())
         contents = (int(rows["Geometries Cached"].split("/")[0]),
                     rows["Memory Used"])
     except (hou.Error, KeyError, ValueError, AttributeError):
-        return _CACHE_CONTENTS.get(key)
-    _CACHE_CONTENTS[key] = contents
+        return history.get(key)
+    history[key] = contents
     if contents[0] > 1:
         _CACHE_CLEARED.discard(key)
     return contents
@@ -429,7 +466,7 @@ def cache_status_text(node):
     if not node.evalParm("cache"):
         return "Cache off: every frame change reads its result file."
     budget = _cache_budget_bytes(node)
-    size = _CACHE_FRAME_BYTES.get(node.sessionId())
+    size = _combined_frame_bytes(node)
     cache_node = node.node("cache1")
     contents = (_cache_contents(node, cache_node)
                 if cache_node is not None else None)
@@ -441,6 +478,18 @@ def cache_status_text(node):
             held = "Cleared: "
         held += f"{count} frame{'s' if count != 1 else ''} cached"
         used = f" | {memory} used"
+    if _cache_views(node):
+        # A finished-view hit skips the raw SOP. The first inspection on
+        # that frame can still show the view count without forcing a cook.
+        view = node.node("view_cache")
+        views = _cache_contents(node, view, view=True) if view is not None else None
+        raw = f"Raw {contents[1]}" if contents is not None else "Raw size pending"
+        if views is None:
+            used = f" | {raw} | view size pending"
+        else:
+            count, size_text = views
+            used = (f" | {raw} + {count} finished view"
+                    f"{'s' if count != 1 else ''} {size_text}")
     if not size:
         prefix = f"{held} | " if held else ""
         return f"{prefix}{budget / (1 << 30):.1f} GB limit. Load a step to estimate capacity."
@@ -450,7 +499,8 @@ def cache_status_text(node):
     measured = (f"{size / (1 << 20):.1f} MB" if size >= 1 << 20
                 else f"{size / 1024:.1f} KB")
     capacity = f"~{frames} fit" if frames != 1 else "~1 fits"
-    return f"{held + ' / ' if held else ''}{capacity}{used} | Largest frame {measured}"
+    label = "Raw + view" if _cache_views(node) else "Largest frame"
+    return f"{held + ' / ' if held else ''}{capacity}{used} | {label} {measured}"
 
 
 def memory_status_text(node):

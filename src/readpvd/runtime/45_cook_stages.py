@@ -41,7 +41,8 @@ def cook_topology(node):
     if asset.evalParm("remesh_mode"):
         frame_index = entry_index(asset)
     else:
-        frame_index = frame_step(asset, asset.evalParm("topo_frame"))
+        frame_index = max(_readback_first(pvd_path),
+                          frame_step(asset, asset.evalParm("topo_frame")))
 
     mesh = _display_block(asset, frame_index, topology=True)
 
@@ -176,12 +177,19 @@ def cook_frame(node):
         return
 
     step = entry_index(asset)
+    first = _readback_first(pvd_path)
+    if first and step < first:
+        raise hou.NodeError(f"This restart begins at step {first}. "
+                            f"Go to frame {entry_frame(asset, first):g} to see the first result.")
+    blocks = (_source_block_token(asset),)
+    _take_ahead(asset, pvd_path, step, "primary", blocks)
     mesh = _display_block(asset, step)
+    _read_next(asset, pvd_path, step, "primary", blocks)
     # What this frame was made from, so Refresh can tell a cached frame whose
     # files were rewritten (a rerun into the same folder) or that showed a
     # step the run had not reached yet (review 2026-11-14, items 1 and 2).
     _COOKED_FRAMES.setdefault(asset.sessionId(), {})[
-        float(node.evalParm("frame"))] = _frame_signature(pvd_path, step)
+        float(node.evalParm("frame"))] = _comparison_frame_key(asset, pvd_path, step)
 
     if str(mesh["topo_key"]) != geo.attribValue("topo_key"):
         if asset.evalParm("remesh_mode"):

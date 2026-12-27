@@ -36,6 +36,21 @@ node.evalParm("dataepoch")
 node.parent().hdaModule().cook_multi_blocks(node)
 """
 
+MEASURE_VIEW_SOP_CODE = """\
+node = hou.pwd()
+asset = node.parent()
+asset.hdaModule()._measure_view(asset.sessionId(), node.geometry())
+"""
+
+BLOCK_TEMPLATES_SOP_CODE = """\
+geo = hou.pwd().geometry()
+label = geo.addAttrib(hou.attribType.Point, "pvd_block", "")
+for name in ("Surface", "Contact", "Points", "Volume"):
+    point = geo.createPoint()
+    point.setAttribValue(label, name)
+    geo.createPointGroup("readpvd_block_" + name.lower()).add(point)
+"""
+
 APPEND_DISPLAY_SOP_CODE = """\
 node = hou.pwd()
 for layer in node.inputs()[1:]:

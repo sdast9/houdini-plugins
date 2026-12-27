@@ -86,8 +86,9 @@
                     "Backtracking"  "Backtracking"
                     "None"          "None (full steps, unsafe)"
                     "Wolfe"         "Strong Wolfe (opt-in)"
+                    "ResidualBacktracking" "Residual Backtracking (opt-in)"
                 }
-                help    "A line search decides how far the solver moves during each iteration. Robust Armijo is the recommended choice for most simulations. Strong Wolfe is an optional choice for BFGS or L-BFGS: it may try a shorter or longer move and accepts it only when the energy has dropped enough and the energy curve has flattened. Contact safety checks still limit every move. Leave this on Robust Armijo unless you are testing quasi-Newton convergence. Armijo and Backtracking use simpler acceptance rules. None skips this protection and is unsafe except for controlled experiments."
+                help    "A line search decides how far the solver moves during each iteration. Robust Armijo is the recommended choice for most simulations. Strong Wolfe is an optional choice for BFGS or L-BFGS: it may try a shorter or longer move and accepts it only when the energy has dropped enough and the energy curve has flattened. Contact safety checks still limit every move. Residual Backtracking tests whether the residual norm decreases. It can help for open follower pressure where energy and mechanical work disagree. Check the force balance and convergence for your model. Armijo and Backtracking use simpler acceptance rules. None skips this protection and is unsafe except for controlled experiments."
                 parmtag { "script_callback_language" "python" }
             }
             parm {

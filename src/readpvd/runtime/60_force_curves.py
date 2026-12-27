@@ -37,6 +37,9 @@ class ForceCurveError(Exception):
 def _force_definitions(node):
     record = scene_record(node)
     if record is None:
+        binding = _measurement_binding(node.evalParm("PVD_file"))
+        if binding and "error" in binding:
+            raise ForceCurveError(binding["error"])
         raise ForceCurveError(
             "Force curves need the PolyFEM node's record of the run "
             f"(input/{SCENE_RECORD_FILE} next to the output folder), which "
@@ -203,6 +206,27 @@ def _volume_block(blocks):
     return mesh
 
 
+def _drop_force_result(node):
+    _FORCE_CURVES.pop(node.sessionId(), None)
+    window = _CHART_WINDOWS.get(node.sessionId())
+    if window is not None:
+        window.set_series(None)
+
+
+def _force_file_keys(path, binding, step):
+    if binding is not None:
+        if step < binding["first"]:
+            return None
+        vtm, volume, _ = binding["pairs"][step]
+        return _maybe_file_key(vtm), _maybe_file_key(volume)
+    try:
+        block = read_pvd(path)[step][1]
+        volume = _frame_block_paths(path, step).get("Volume")
+        return _maybe_file_key(block), _maybe_file_key(volume) if volume else None
+    except (OSError, IndexError, ET.ParseError, ValueError, VtuParseError):
+        return None
+
+
 def force_curves(node):
     """Every step's reaction, contact force and mean displacement of the
     chosen force sets: {"steps", "times", "sets", "labels", "reaction",
@@ -212,36 +236,51 @@ def force_curves(node):
     if not path or not os.path.isfile(path):
         raise ForceCurveError("Load a PVD file first.")
     record, definitions = _force_definitions(node)
-    record_key = _file_key(scene_record_path(path))
+    binding = _measurement_binding(path)
+    record_key = _force_record_key(path)
     chosen = _selected_force_sets(node, len(definitions))
     entries = read_pvd(path)
     memo_key = (_file_key(path), record_key, tuple(chosen), len(entries))
     memo = _FORCE_CURVES.get(node.sessionId())
-    if memo is not None and memo["key"] == memo_key:
+    keys = [_force_file_keys(path, binding, step) for step in range(len(entries))]
+    if memo is not None and memo["key"] == memo_key and memo.get("files") == keys:
         return memo
+    _drop_force_result(node)
     reaction = np.full((len(entries), len(chosen), 3), np.nan)
     contact = np.full_like(reaction, np.nan)
     displacement = np.full_like(reaction, np.nan)
     nodes = {}
     found_forces = False
-    for step in range(len(entries)):
-        try:
-            mesh = _volume_block(load_frame(path, step, blocks=("Volume",)))
-        except ForceCurveError:
-            raise
-        except Exception:
-            continue  # an unreadable step (a run still writing) stays NaN
-        nodes = _force_nodes(record_key, mesh, definitions, chosen)
-        values = _frame_set_values(mesh, nodes)
-        if values is None:
-            continue
-        found_forces = True
-        for column, index in enumerate(chosen):
-            reaction[step, column], contact[step, column], \
-                displacement[step, column] = values[index]
+    with _progress("Reading force curves") as progress:
+        for step in range(len(entries)):
+            progress.updateLongProgress(step / max(1, len(entries)),
+                                        f"Step {step + 1} of {len(entries)}")
+            if binding is not None:
+                mesh = _verified_volume(binding, step)
+                if mesh is None:
+                    continue  # listed by the PVD, before this restart
+            else:
+                try:
+                    mesh = _volume_block(load_frame(path, step, blocks=("Volume",)))
+                except ForceCurveError:
+                    raise
+                except Exception:
+                    continue  # an unreadable step (a run still writing) stays NaN
+            nodes = _force_nodes(record_key, mesh, definitions, chosen)
+            values = _frame_set_values(mesh, nodes)
+            if values is None:
+                continue
+            found_forces = True
+            for column, index in enumerate(chosen):
+                reaction[step, column], contact[step, column], \
+                    displacement[step, column] = values[index]
+    if (_maybe_file_key(path) != memo_key[0] or _force_record_key(path) != record_key
+            or keys != [_force_file_keys(path, binding, step) for step in range(len(entries))]):
+        raise ForceCurveError("Files changed during analysis. Refresh and compute the curves again.")
     if not found_forces:
         raise ForceCurveError(_MISSING_FORCE_FIELDS)
-    memo = {"key": memo_key, "steps": np.arange(len(entries)),
+    memo = {"key": memo_key, "files": keys, "steps": np.arange(len(entries)),
+            "choice": node.evalParm("force_sets"), "binding": binding,
             "times": np.array([entry[0] for entry in entries]),
             "sets": chosen,
             "labels": [definitions[i - 1].get("label", f"Set {i}")
@@ -251,6 +290,11 @@ def force_curves(node):
             "displacement": displacement,
             "nodes": {i: len(nodes.get(i, ([],))[0]) for i in chosen},
             "unmatched": {i: nodes.get(i, (None, 0, 0))[2] for i in chosen}}
+    if binding is None:
+        directory = os.path.dirname(os.path.abspath(path))
+        memo["metadata"] = tuple(_maybe_file_key(p) for p in (
+            os.path.join(directory, "run-manifest.json"), os.path.join(directory, _READBACK_NAME),
+            os.path.join(os.path.dirname(directory), "input", "params.json")))
     _FORCE_CURVES[node.sessionId()] = memo
     return memo
 
@@ -262,6 +306,15 @@ def _magnitude(vectors):
 def write_force_csv(curves, path):
     """One row per step: time, then per set its reaction, contact force and
     mean displacement (x, y, z, magnitude)."""
+    import tempfile
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(path))) as work:
+        preview = os.path.join(work, FORCE_CSV)
+        _write_force_rows(curves, preview)
+        os.replace(preview, path)
+    return path
+
+
+def _write_force_rows(curves, path):
     import csv
     header = ["step", "time"]
     for label in curves["labels"]:
@@ -292,15 +345,17 @@ def compute_force_curves(kwargs):
     node = kwargs["node"]
     try:
         curves = force_curves(node)
-    except ForceCurveError as exc:
-        _message(str(exc))
+    except (ForceCurveError, hou.OperationInterrupted, VtuParseError, ET.ParseError, OSError) as exc:
+        _drop_force_result(node)
+        if not isinstance(exc, hou.OperationInterrupted):
+            _message(str(exc))
         return None
     path = force_csv_path(node)
     try:
         write_force_csv(curves, path)
     except OSError as exc:
         _message(f"Could not write {path}: {exc}")
-        return curves
+        return None
     missing = [f"{label}: {curves['unmatched'][index]} nodes not found"
                for index, label in zip(curves["sets"], curves["labels"])
                if curves["unmatched"][index]]
@@ -338,12 +393,16 @@ def force_readout_text(node):
         entries = read_pvd(path)
         step = max(0, min(entry_index(node), len(entries) - 1))
         pvd_key = _file_key(path)
-        record_key = _file_key(scene_record_path(path))
+        binding = _measurement_binding(path)
+        record_key = _force_record_key(path)
+        if binding and step < binding["first"]:
+            return f"Before this restart. First available step {binding['first']}."
+        files = _force_file_keys(path, binding, step)
         memo_key = (pvd_key, record_key, tuple(chosen), len(entries))
         values = None
         memo = _FORCE_CURVES.get(node.sessionId())
         if memo is not None and memo["key"] == memo_key \
-                and 0 <= step < len(memo["steps"]) \
+                and 0 <= step < len(memo["steps"]) and memo["files"][step] == files \
                 and np.all(np.isfinite(memo["reaction"][step])):
             values = {
                 index: (memo["reaction"][step, col],
@@ -352,13 +411,14 @@ def force_readout_text(node):
                 for col, index in enumerate(chosen)
             }
         else:
-            step_key = (pvd_key, record_key, step, tuple(chosen))
+            step_key = (pvd_key, record_key, step, tuple(chosen), files)
             cached = _FORCE_FRAME_CACHE.get(step_key)
             if cached is not None:
                 _FORCE_FRAME_CACHE.move_to_end(step_key)
                 values = cached
             else:
-                mesh = _volume_block(load_frame(path, step, blocks=("Volume",)))
+                mesh = (_verified_volume(binding, step) if binding else
+                        _volume_block(load_frame(path, step, blocks=("Volume",))))
                 nodes = _force_nodes(record_key, mesh, definitions, chosen)
                 values = _frame_set_values(mesh, nodes)
                 if values is None:
@@ -414,6 +474,59 @@ def _chart_series(node, curves):
             x_label, f"{name} {component}", curves["labels"][column])
 
 
+def _chart_inputs_current(node, start=0, marker=None):
+    """Poll file identities in small batches. No mesh parsing or hashing here."""
+    memo = _FORCE_CURVES.get(node.sessionId())
+    if not memo or not memo["files"] or node.evalParm("force_sets") != memo["choice"]:
+        return False
+    path = node.evalParm("PVD_file")
+    if not path or _maybe_file_key(path) != memo["key"][0]:
+        return False
+    directory = os.path.dirname(os.path.abspath(path))
+    receipt = os.path.join(directory, _READBACK_NAME)
+    manifest = os.path.join(directory, "run-manifest.json")
+    params = os.path.join(os.path.dirname(directory), "input", "params.json")
+    binding = memo["binding"]
+    if binding is not None:
+        if tuple(_maybe_file_key(p) for p in (manifest, receipt, params)) != binding["key"][2:]:
+            return False
+    elif (_maybe_file_key(scene_record_path(path)) != memo["key"][1]
+          or tuple(_maybe_file_key(p) for p in (manifest, receipt, params)) != memo["metadata"]):
+        return False
+    count = len(memo["files"])
+    steps = {(start + i) % count for i in range(min(count, 16))}
+    if marker is not None and 0 <= marker < count:
+        steps.add(marker)
+    for i in steps:
+        pair = memo["files"][i]
+        if pair and any(key and _maybe_file_key(key[0]) != key for key in pair):
+            return False
+    return True
+
+
+def _chart_display(node, series):
+    """Label recorded units without applying spreadsheet unit overrides."""
+    if series is None:
+        return None
+    x, y, horizontal, vertical, title = series
+    names = _result_units(node.evalParm("PVD_file"))
+    if names:
+        length, mass, duration = names
+        if length in _LENGTH_SI and mass in _MASS_SI and duration in _TIME_SI:
+            factor = _LENGTH_SI[length] * _MASS_SI[mass] / _TIME_SI[duration] ** 2
+            force = _ExportUnits._named(factor, _FORCE_SI) or f"{mass}·{length}/{duration}²"
+            unit = duration if horizontal == "time" else length
+            horizontal += f" ({_UNIT_TEXT.get(unit, unit)})"
+            vertical += f" ({_UNIT_TEXT.get(force, force)})"
+    return x, y, horizontal, vertical, title
+
+
+def _chart_segments(valid):
+    """Never draw a line across an unavailable step."""
+    rows = np.flatnonzero(valid)
+    return np.split(rows, np.flatnonzero(np.diff(rows) > 1) + 1) if len(rows) else ()
+
+
 def _chart_class():
     from PySide6 import QtCore, QtGui, QtWidgets
 
@@ -428,13 +541,19 @@ def _chart_class():
             self.marker = None
             self.setWindowTitle(f"Force Curve - {node.name()}")
             self.resize(640, 420)
+            self.setMinimumSize(440, 260)
+            self._poll_at = 0.
+            self._next = 0
             self.timer = QtCore.QTimer(self)
             self.timer.timeout.connect(self._follow)
             self.timer.start(200)
             self._frame = None
 
         def set_series(self, series):
-            self.series = series
+            node = hou.nodeBySessionId(self.node_id)
+            self.series = _chart_display(node, series) if node is not None else None
+            self.setToolTip(series[4] if series is not None else "")
+            self._next = 0
             self.update()
 
         def _follow(self):
@@ -442,6 +561,13 @@ def _chart_class():
             if node is None:
                 self.close()
                 return
+            now = time.monotonic()
+            if self.series is not None and now >= self._poll_at:
+                self._poll_at = now + 1.
+                if not _chart_inputs_current(node, self._next, self._marker_index()):
+                    _drop_force_result(node)
+                    return
+                self._next += 16
             frame = hou.frame()
             if frame != self._frame:
                 self._frame = frame
@@ -481,17 +607,19 @@ def draw_force_chart(painter, rect, series, marker, palette=None):
     if series is None:
         painter.setPen(text)
         painter.drawText(rect, QtCore.Qt.AlignCenter,
-                         "Compute Force Curves first.")
+                         "Chart data changed or unavailable. Press Show Chart to reload.")
         return
     x, y, x_label, y_label, title = series
     valid = np.isfinite(x) & np.isfinite(y)
-    left, top, right, bottom = 70, 34, 18, 46
+    left, top, right, bottom = 88, 34, 40, 46
     area = QtCore.QRectF(rect.left() + left, rect.top() + top,
                          rect.width() - left - right,
                          rect.height() - top - bottom)
     painter.setPen(text)
+    caption = painter.fontMetrics().elidedText(title, QtCore.Qt.ElideMiddle,
+                                                max(1, int(rect.width()) - 24))
     painter.drawText(QtCore.QRectF(rect.left(), rect.top() + 6, rect.width(),
-                                   20), QtCore.Qt.AlignCenter, title)
+                                   20), QtCore.Qt.AlignCenter, caption)
     if not valid.any():
         painter.drawText(area, QtCore.Qt.AlignCenter, "No values.")
         return
@@ -541,12 +669,15 @@ def draw_force_chart(painter, rect, series, marker, palette=None):
     painter.drawText(QtCore.QRectF(-area.height() / 2, -10, area.height(),
                                    20), QtCore.Qt.AlignCenter, y_label)
     painter.restore()
-    curve = QtGui.QPolygonF([to_screen(px, py) for px, py in
-                             zip(x[valid], y[valid])])
     pen = QtGui.QPen(QtGui.QColor(31, 119, 180))
     pen.setWidthF(2.0)
     painter.setPen(pen)
-    painter.drawPolyline(curve)
+    for segment in _chart_segments(valid):
+        if len(segment) == 1:
+            i = segment[0]
+            painter.drawEllipse(to_screen(x[i], y[i]), 2, 2)
+        else:
+            painter.drawPolyline(QtGui.QPolygonF([to_screen(x[i], y[i]) for i in segment]))
     if marker is not None and 0 <= marker < len(x) and valid[marker]:
         point = to_screen(x[marker], y[marker])
         painter.setBrush(QtGui.QColor(214, 39, 40))
@@ -576,8 +707,10 @@ def show_force_chart(kwargs):
     try:
         curves = force_curves(node)
         series = _chart_series(node, curves)
-    except ForceCurveError as exc:
-        _message(str(exc))
+    except (ForceCurveError, hou.OperationInterrupted, VtuParseError, ET.ParseError, OSError) as exc:
+        _drop_force_result(node)
+        if not isinstance(exc, hou.OperationInterrupted):
+            _message(str(exc))
         return None
     if not hou.isUIAvailable():
         return series
@@ -599,9 +732,9 @@ def open_force_csv(kwargs):
     """Open the CSV with the system's default program."""
     node = kwargs["node"]
     path = force_csv_path(node)
-    if not os.path.isfile(path):
-        if compute_force_curves(kwargs) is None or not os.path.isfile(path):
-            return
+    # Recheck identity, selected sets and all files before launching a viewer.
+    if compute_force_curves(kwargs) is None or not os.path.isfile(path):
+        return
     try:
         if platform.system() == "Darwin":
             subprocess.Popen(["open", path])

@@ -125,7 +125,7 @@ def autoscale_all(kwargs):
 def _sequence_range(node, path, percentiles, positive, progress):
     """Stream extrema. Reuse only a complete scan of unchanged inputs."""
     count = len(read_pvd(path))
-    inputs = _range_inputs(path, count, progress, 0.0)
+    inputs = _linked_range_inputs(node, path, count, progress, 0.0)
     key = _scan_key(node, path)
     interior = percentiles != (0.0, 100.0)
     if (not interior and _EXTREMA_CACHE.get("key") == key
@@ -147,7 +147,7 @@ def _sequence_range(node, path, percentiles, positive, progress):
             yield row
 
     limits, sampled = _all_frame_range(rows(), percentiles, positive)
-    if inputs != _range_inputs(path, count, progress, .95):
+    if inputs != _linked_range_inputs(node, path, count, progress, .95):
         _SCAN_CACHE.clear()
         raise VtuParseError("Results changed during the scan. Refresh and try again.")
     if _SCAN_CACHE.get("key") == key:

@@ -15,6 +15,13 @@
                         parmtag { "script_callback_language" "python" }
 
                         parm {
+                            name    "sideset_label#_#_#"
+                            label   "Sideset Name"
+                            type    string
+                            default { "" }
+                            help    "Optional name in the export report and Read PVD force charts. A name does not change the selected faces, points or conditions."
+                        }
+                        parm {
                             name    "grouptype#_#_#"
                             label   "Select"
                             type    ordinal

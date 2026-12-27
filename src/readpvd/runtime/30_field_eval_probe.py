@@ -299,11 +299,38 @@ def _mesh_field(mesh, field):
     return None
 
 
+def _reference_note(geo, note, *, unavailable=False):
+    """Keep the status with the displayed values, even on a finished-view hit."""
+    geo.addAttrib(hou.attribType.Global, "readpvd_comparison_note", "", create_local_variable=False)
+    geo.setGlobalAttribValue("readpvd_comparison_note", note)
+    if unavailable:
+        geo.addAttrib(hou.attribType.Global, "readpvd_no_comparison", 0., create_local_variable=False)
+        geo.setGlobalAttribValue("readpvd_no_comparison", float("nan"))
+
+
+def reference_status_text(asset):
+    hou.frame()
+    if not asset.evalParm("reference_enable"):
+        return "Comparison is disabled."
+    if not asset.evalParm("PVD_file"):
+        return "Choose a PVD file first."
+    try:
+        view = asset.node("view_cache") if _cache_views(asset) else None
+        source = (view if view is not None and not view.needsToCook()
+                  else asset.node("reference_comparison"))
+        if source is not None:
+            geo = source.geometry()
+            if geo is not None and geo.findGlobalAttrib("readpvd_comparison_note") is not None:
+                return geo.attribValue("readpvd_comparison_note")
+    except hou.Error:
+        pass
+    return "Comparison unavailable. Check the selected block and step."
+
+
 def cook_reference_comparison(node):
     geo = node.geometry()
     asset = node.parent()
     if not asset.evalParm("reference_enable"):
-        asset.parm("reference_status").set("Comparison is disabled.")
         return
     field = asset.evalParm("color_attrib")
     path = asset.evalParm("PVD_file")
@@ -311,11 +338,15 @@ def cook_reference_comparison(node):
     block, _ = _selected_fields(asset)
     reduction = _menu_token(asset, "color_reduction")
     current_mesh = load_block(path, step, block, fallback=False)
+    if _linked(asset):
+        entries = read_pvd(path)
+        step = max(0, min(step, len(entries) - 1))
+        _cook_linked(asset, geo, path, step, block, current_mesh, field, reduction)
+        return
     current = (_scan_reduced(asset, current_mesh, field, reduction)
                if current_mesh is not None else None)
     if current is None or geo.findPointAttrib(field) is None:
-        asset.parm("reference_status").set(
-            f"Current field '{field}' is unavailable.")
+        _reference_note(geo, f"Current field '{field}' is unavailable.", unavailable=True)
         return
     reference_frame = asset.evalParm("reference_frame")
     reference_step = frame_step(asset, reference_frame)
@@ -323,17 +354,16 @@ def cook_reference_comparison(node):
         reference_topo, reference = _reference_reduced(
             asset, path, block, field, reduction)
     except (OSError, ET.ParseError, VtuParseError, ValueError) as exc:
-        asset.parm("reference_status").set(f"Reference load failed: {exc}")
+        _reference_note(geo, f"Reference load failed: {exc}", unavailable=True)
         return
     if reference is None:
-        asset.parm("reference_status").set(
-            f"Reference field '{field}' is unavailable.")
+        _reference_note(geo, f"Reference field '{field}' is unavailable.", unavailable=True)
         return
     if (reference_topo != current_mesh["topo_key"]
             or len(reference) != len(current)
             or len(current) != geo.intrinsicValue("pointcount")):
-        asset.parm("reference_status").set(
-            "Reference comparison requires matching point topology.")
+        _reference_note(geo, "Reference comparison requires matching point topology.",
+                        unavailable=True)
         return
     mode = _menu_token(asset, "reference_mode")
     note = ""
@@ -353,9 +383,8 @@ def cook_reference_comparison(node):
     times = _pvd_times(asset)
     when = (f" (step {reference_step}, t = {times[reference_step]:.6g})"
             if reference_step < len(times) else "")
-    asset.parm("reference_status").set(
-        f"Comparing {field} with frame {reference_frame}{when} using {mode}."
-        + note)
+    _reference_note(geo, f"Comparing {field} with frame {reference_frame}{when} using {mode}."
+                    + note)
 
 
 def cook_field_smoothing(node):
@@ -520,6 +549,13 @@ def probe_readout(node, point_number):
     units_text = node.evalParm("field_units").strip()
     comparison = geo.findPointAttrib("reference_comparison") is not None
     comparison_units = "%" if comparison and _percent_reference(node) else units_text
+    if node.evalParm("reference_enable") and geo.findGlobalAttrib("readpvd_comparison_note") is not None:
+        lines.append(geo.attribValue("readpvd_comparison_note"))
+        if geo.findPointAttrib("readpvd_reference_value") is not None:
+            lines.append("Current / reference: " +
+                         _fmt(point.attribValue("readpvd_current_value")) + " / " +
+                         _fmt(point.attribValue("readpvd_reference_value")) +
+                         (f" {units_text}" if units_text else ""))
     if node.evalParm("smooth_field") and color_attrib != "sidesets":
         for_color = geo.findPointAttrib("for_color")
         if for_color is not None:

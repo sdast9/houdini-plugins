@@ -29,6 +29,11 @@ PARTS = [
     ("96_import_apply", ("polyfem", "runtime", "96_import_apply.py")),
     ("sop_msh_writer", ("common", "sop_msh_writer.py")),
     ("hex_quality", ("common", "hex_quality.py")),
+    # Keep existing section names stable for older scenes and diagnostics.
+    ("07_boundary_picker", ("polyfem", "runtime", "07_boundary_picker.py")),
+    ("77_mechanics_review", ("polyfem", "runtime", "77_mechanics_review.py")),
+    ("82_run_monitor", ("polyfem", "runtime", "82_run_monitor.py")),
+    ("83_measured_results", ("polyfem", "runtime", "83_measured_results.py")),
 ]
 
 # The parts preserve the original source byte for byte, with no include gaps.

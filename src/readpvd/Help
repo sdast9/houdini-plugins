@@ -85,6 +85,14 @@ and other nodes also need memory. If the entire range will not fit,
 shorten the playback range. Preloading stops when memory is low or a
 step cannot be read. Use __Check Sequence__ to investigate gaps.
 
+__Read Ahead__ can prepare the next step after you view step zero or
+move in sequence in either direction. It skips small files, low-memory situations
+and live runs. For repeated playback with the same colors, layers and
+section settings, try __Cache Finished Views__. It shares the frame
+budget with the data cache. An edit can invalidate the displayed frames,
+so keep this off when exploring many display options. After a rerun or
+file replacement press __Refresh / Set Playbar__.
+
 == Principal-direction glyphs and fibers ==
 
 * __Analysis > Show Principal-Direction Glyphs__: draws the 1st, 2nd, and/or
@@ -138,6 +146,13 @@ your normal, slice thickness and section mode alone.
 
 * __Comparison__: colors the active field by its difference, absolute
   difference, or percentage change relative to a chosen __Reference Frame__.
+  To compare two runs, select __Compare Results__, set __Compare With__
+  to __Another PVD at the Same Time__, then choose the __Reference PVD__.
+  Exact time is the default. __Nearest Within Limit__ requires a positive
+  __Maximum Time Gap__. Review the selected times and gap. Different units,
+  ambiguous times, missing fields or a different mesh block the comparison.
+  If units are missing, verify both runs before confirming that they match.
+  Refresh after changing either run on disk.
 * __Clip / Slice__: __Clipping Plane__ hides one side of a plane. __Thin
   Slice__ keeps a symmetric slab centered on __Plane Origin__. Both reveal
   interior element faces. With glyphs or fibers enabled, turn on __Limit
@@ -145,6 +160,16 @@ your normal, slice thickness and section mode alone.
   section. Visible lines keep their full length. If a thin slice contains
   no sampled vertices, increase the thickness or reduce the stride.
 * __Gnomon__: adds a renderable XYZ world-axis orientation marker.
+
+== Save inspected points ==
+
+Pick a point on the primary block, give it a name and press __Save Point__.
+__Recall__ returns to a saved point. Save the HIP to keep the list.
+Set __History File__ and press __Export Probe Histories__ to write the
+current field over time. Check the status column for gaps. The separate
+comparison_units column records the units checked across files or your
+confirmation when metadata was missing. Missing samples and
+failed comparisons are gaps. The point must still belong to the same mesh.
 
 == Force curves ==
 
@@ -165,6 +190,13 @@ Chart__ draws one curve (force against displacement or time) with a marker
 that follows the playbar. Nodes on an edge between two sidesets count in
 both. Adhesion and Rayleigh-damping forces are not written by PolyFEM and
 are not included.
+
+If the run saved measurements in its checkpoint, keep the complete
+output folder together. Read PVD checks its recorded file identities
+before using named forces. The chart leaves gaps between unavailable
+samples. After changing files, refresh the results and press __Show
+Chart__ again. Choose automatic time mapping to follow the saved physical
+timeline at the current Houdini frame rate.
 
 == Export ==
 

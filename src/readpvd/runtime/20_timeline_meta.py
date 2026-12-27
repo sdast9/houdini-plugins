@@ -26,6 +26,9 @@ def scene_record(node):
     pvd = node.evalParm("PVD_file")
     if not pvd:
         return None
+    binding = _measurement_binding(pvd)
+    if binding is not None:
+        return binding.get("record")
     path = scene_record_path(pvd)
     try:
         key = _file_key(path)
@@ -160,10 +163,11 @@ def playbar_range(node):
     times = _pvd_times(node)
     if not times:
         return 0, 0
+    first = _readback_first(node.evalParm("PVD_file"))
     if time_mapping(node) is None:
-        return 0, len(times) - 1
-    return (int(entry_frame(node, 0)),
-            int(max(entry_frame(node, 0), entry_frame(node, len(times) - 1))))
+        return first, len(times) - 1
+    return (int(entry_frame(node, first)),
+            int(max(entry_frame(node, first), entry_frame(node, len(times) - 1))))
 
 
 _MANIFEST_CACHE = {}
@@ -225,7 +229,16 @@ def run_summary_text(node):
             return "Run manifest incomplete or unreadable. Refresh after writing finishes."
         return "No run-manifest.json found next to this PVD."
     try:
-        return _run_summary(manifest)
+        summary = _run_summary(manifest)
+        binding = _measurement_binding(pvd)
+        if binding and "error" in binding:
+            return summary + "\n" + binding["error"]
+        if binding:
+            count = len(binding["record"]["force_sets"])
+            where = ("Recovered from checkpoint" if binding["resumed"] else "Saved with this run")
+            return (summary + f"\n{where}  •  {count} measurement sets  •  "
+                    f"first available step {binding['first']}")
+        return summary
     except (AttributeError, TypeError, ValueError, OverflowError):
         return "Unreadable run statistics. Check run-manifest.json or refresh after writing."
 

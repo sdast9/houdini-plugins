@@ -190,7 +190,14 @@ def create_gmsh_sidesets(kwargs):
         _message("MSH_Reader::3.0 is not installed.")
         return []
     try:
-        mesh = reader.hdaModule().read_msh(path)
+        with open(path, "rb") as handle:
+            data = handle.read()
+        digest = parent.userData(_mesh_digest_key(geo))
+        if digest and hashlib.sha256(data).hexdigest() != digest:
+            _message(f"Geometry {geo} changed on disk. Reload the mesh before importing surfaces.")
+            return []
+        mesh = reader.hdaModule()._read_msh_data(data)
+        del data
     except Exception as exc:
         _message(f"Geometry {geo}: could not read {path}: {exc}")
         return []
@@ -206,7 +213,10 @@ def create_gmsh_sidesets(kwargs):
         row = face_keys[prim_idx]
         key = tuple(sorted(int(k) for k in row if k >= 0))
         if key:
-            face_lookup[key] = (prim_idx, int(surf_entity[prim_idx]))
+            if key in face_lookup:
+                face_lookup[key] = None  # never choose the last of two coincident faces
+            else:
+                face_lookup[key] = (prim_idx, int(surf_entity[prim_idx]))
 
     grouped = {}
     unmatched = 0
@@ -235,8 +245,7 @@ def create_gmsh_sidesets(kwargs):
                if unmatched else ""))
         return []
 
-    parent.allowEditingOfContents()
-    created = []
+    pending = []
     skipped = 0
     for (vol, tag), prims in sorted(grouped.items()):
         ss_parm = parent.parm(f"sideset_selection{geo}_{vol}")
@@ -265,17 +274,42 @@ def create_gmsh_sidesets(kwargs):
         if already:
             skipped += 1
             continue
-        new_idx = existing_count + 1
+        label = _boundary_label(phys_names.get((2, tag), "")) or f"Gmsh surface {tag}"
+        pending.append((vol, tag, label, pattern, len(target_set)))
+
+    fixed = not kwargs.get("measurement_only", False)
+    if pending and kwargs.get("interactive") and hou.isUIAvailable():
+        pending, fixed = _pick_boundaries(parent, pending, skipped, unmatched)
+        if not pending:
+            return []
+        if digest and (not os.path.isfile(path) or _file_digest(path) != digest):
+            _message("The source changed while selecting surfaces. Reload it and try again.")
+            return []
+    sizes = {}
+    for vol, _, _, _, _ in pending:
+        sizes[vol] = sizes.get(vol, 0) + 1
+    for vol, count in sizes.items():
+        if int(parent.evalParm(f"sideset_selection{geo}_{vol}")) + count > 99:
+            _message(f"Subdomain {vol} would exceed 99 sidesets. Choose fewer surfaces.")
+            return []
+    created = []
+    if pending:
+        parent.allowEditingOfContents()
+    for vol, tag, label, pattern, face_count in pending:
+        ss_parm = parent.parm(f"sideset_selection{geo}_{vol}")
+        new_idx = int(ss_parm.eval()) + 1
         ss_parm.set(new_idx)
-        _rebuild_group_chain(parent, str(geo), str(vol), default_condition=True)
+        _rebuild_group_chain(parent, str(geo), str(vol), default_condition=False)
         parent.setParms({
             f"grouptype{geo}_{vol}_{new_idx}": 0,
             f"basegroup{geo}_{vol}_{new_idx}": pattern,
+            f"sideset_label{geo}_{vol}_{new_idx}": label,
+            f"Boundary_Condition__{geo}_{vol}_{new_idx}": int(fixed),
         })
         name = phys_names.get((2, tag), "")
         created.append({
             "geometry": geo, "subdomain": vol, "sideset": new_idx,
-            "tag": tag, "name": name, "faces": len(target_set),
+            "tag": tag, "name": name, "faces": face_count,
             "pattern": pattern,
         })
 

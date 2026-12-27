@@ -78,6 +78,7 @@ def check_setup(parent, purpose="check", cache=None, *, raise_shared=False):
     contact = bool(parent.evalParm("enable"))
     num_geos = parent.evalParm("num_geos")
     simulated, bodies, obstacles = [], [], []
+    review_plans = {}
     if num_geos < 1:
         errors.append("There is no geometry: load a mesh on the Geometry "
                       "tab.")
@@ -195,6 +196,8 @@ def check_setup(parent, purpose="check", cache=None, *, raise_shared=False):
             plan = None
         if plan is None:
             continue
+        if purpose == "check":
+            review_plans[geo] = plan
         for warning in plan["warnings"]:
             warnings.append("Some picked faces lie on another subdomain and "
                             "are left out:" + warning)
@@ -377,6 +380,8 @@ def check_setup(parent, purpose="check", cache=None, *, raise_shared=False):
 
     _timeline_findings(parent, obstacles, errors, notes, cache=cache)
 
+    if purpose == "check" and not errors:
+        _review_mechanics(parent, review_plans, simulated, obstacles, warnings, notes)
     notes.extend(_expert_notes(parent))
     hdf5 = _hdf5_note(parent)
     if hdf5:

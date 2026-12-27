@@ -26,6 +26,11 @@ PARTS = [
     ("85_export_data", ("readpvd", "runtime", "85_export_data.py")),
     ("hex_quality", ("common", "hex_quality.py")),
     ("mesh_points", ("common", "mesh_points.py")),
+    # Keep existing section names stable for older scenes and diagnostics.
+    ("19_measurements", ("readpvd", "runtime", "19_measurements.py")),
+    ("32_linked_results", ("readpvd", "runtime", "32_linked_results.py")),
+    ("36_read_ahead", ("readpvd", "runtime", "36_read_ahead.py")),
+    ("38_saved_probes", ("readpvd", "runtime", "38_saved_probes.py")),
 ]
 
 # The old builder replaced each include marker in place. Preserve the source

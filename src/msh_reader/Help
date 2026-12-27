@@ -42,6 +42,19 @@ individual issues. A group appears only if there are affected cells.
 Checks use corner geometry. They do not certify curved higher-order
 interiors. The original mesh file is unchanged.
 
+Turn on __Inspect Shape Quality__ to add `msh_scaled_jacobian` and
+`msh_edge_ratio` to tetrahedra and hexahedra. The edge ratio is the
+shortest edge divided by the longest. __Flag Below__ adds a cell to
+`msh_low_quality` if either score falls below your threshold. Start
+with 0.2 to find cells worth inspecting, then choose a limit for your
+analysis. __Highlight Flagged Cells__ uses orange for flagged cells
+and red for invalid ones. Hide surface polygons to see the interior.
+
+To keep original node numbers, tags and higher-order connectivity,
+connect the reader to writeMSH and select __Preserve Original MSH__.
+Keep the original file available. For named linear boundary faces,
+enable __Import Physical Surfaces__ before using the MSH 4.1 export.
+
 == Attributes ==
 
 :: `msh_pt_id` (point):

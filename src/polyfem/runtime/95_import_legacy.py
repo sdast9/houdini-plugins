@@ -145,12 +145,11 @@ def _restore_solver(parent, data, legacy, warnings):
             methods = {
                 name: index for index, name in enumerate((
                     "Armijo", "RobustArmijo", "Backtracking", "None",
-                    "Wolfe"))}
+                    "Wolfe", "ResidualBacktracking"))}
             method = line_search.get("method")
             if method == "none":
                 method = "None"
-            aliases = {"ArmijoAlt": "Armijo", "MoreThuente": "Backtracking",
-                       "ResidualBacktracking": "Backtracking"}
+            aliases = {"ArmijoAlt": "Armijo", "MoreThuente": "Backtracking"}
             if isinstance(method, str) and method in aliases:
                 warnings.append(
                     f"Line search '{method}' is not available in this "
@@ -542,6 +541,8 @@ def _restore_output(parent, data, warnings):
                          if isinstance(checkpoint_output, dict) else {})
     parms = {
         "output_json": int("json" in output),
+        "checkpoint_measurements": int(bool((data.get("provenance") or {}).get(
+            "houdini_measurements_sha256"))) if isinstance(data.get("provenance"), dict) else 0,
         "restart_json": int("restart_json" in output
                             or bool(checkpoint_output.get("path", "")))}
     paraview = output.get("paraview", {})

@@ -58,6 +58,36 @@ TIP:
     subdomain's settings; __Duplicate Geometry__ adds a copy with every
     setting.
 
+== Check and monitor a model ==
+
+On a volume mesh with named surfaces, press __Create Sidesets from Gmsh
+Surfaces__. Filter the list by name, tag or subdomain. __Create Measurements__
+records the chosen surfaces without changing how they move. Only choose
+__Create Fixed Supports__ when all three displacements should be zero.
+
+__Check Setup__ examines independent rigid motions, unit scales, material
+choices, open pressure patches and possible intersections. Review each
+warning in the context of your model. Contacts and motion may change
+support during a run. A surface crossing check cannot rule out containment.
+For a stalled open follower-pressure example, try __Residual Backtracking__
+in a copy and verify the applied load, reactions and convergence.
+The default line search stays unchanged.
+
+Open __Run Monitor__ while the solver is running to see recent steps,
+iterations and reported contacts. A gradient is a solver diagnostic.
+Check equilibrium separately with the exported forces.
+
+== Keep measurements after a restart ==
+
+Before the original solve, enable __Restart JSON__, __Keep Measurements
+in Checkpoints__ and __Nodal Forces__. Use a compatible solver and save
+the Volume block. A checkpoint can then carry the names, selections
+and time mapping without the original HIP. Resume in a new folder.
+After a successful run press __Open Results__. When moving results,
+copy the complete output directory, including the manifest and
+`houdini-readback.json`. Earlier steps remain unavailable. Older
+checkpoints can continue without restoring measurements.
+
 == Loads that change over time ==
 
 Every condition of a sideset has a __Time Curve__:

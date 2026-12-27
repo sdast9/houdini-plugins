@@ -9,20 +9,58 @@
 	""
     }
 
-    inputlabel	1	"Tetrahedral Mesh"
+    inputlabel	1	"Mesh"
 
     parm {
         name    "file_to_save"
         label   "File to Save"
         type    file
         default { "" }
-        help    "Destination for the Gmsh 2.2 file. Only Save to MSH writes the file."
+        help    "Destination for the Gmsh file. Only Save to MSH writes the file."
         parmtag { "filechooser_pattern" "*.msh" }
         parmtag { "filechooser_mode" "write" }
         parmtag { "script_callback_language" "python" }
     }
     parm {
+        name    "export_mode"
+        label   "Export"
+        type    ordinal
+        default { "linear" }
+        menu {
+            "linear" "Tetrahedra • MSH 2.2"
+            "tagged" "Solids + Boundaries • MSH 4.1"
+            "preserve" "Preserve Original MSH"
+        }
+        help    "MSH 2.2 keeps the traditional tet export. MSH 4.1 writes linear tet and hex cells with attached boundary faces and names. Preserve Original validates the imported mesh and retains the source encoding, IDs, higher orders and groups."
+    }
+    parm {
+        name    "source_precision"
+        label   "Use Original Precision"
+        type    toggle
+        default { "1" }
+        hidewhen "{ export_mode != tagged }"
+        help    "For MSH Reader inputs, restore the original precision of unchanged coordinates by node ID. Edited coordinates and new nodes keep their input values. Turn this off to export the current Houdini positions without reading the original file."
+    }
+    parm {
+        name    "source_override"
+        label   "Relocated Source"
+        type    file
+        default { "" }
+        hidewhen "{ export_mode == linear } { export_mode == tagged source_precision == 0 }"
+        help    "Leave blank for the imported MSH. After moving it, choose the same file here. Its contents must match the original import."
+        parmtag { "filechooser_pattern" "*.msh" }
+    }
+    parm {
+        name    "move_nodes"
+        label   "Update Positions"
+        type    toggle
+        default { "0" }
+        hidewhen "{ export_mode != preserve }"
+        help    "For linear tet and hex solids, update changed node coordinates only. Entity descriptions stay in their original reference space. Higher orders and parametric meshes must be unchanged."
+    }
+    parm {
         name    "tag_attribute"
+        hidewhen "{ export_mode == preserve }"
         label   "Region Attribute"
         type    string
         default { "auto" }
@@ -34,14 +72,15 @@
             "entity" "entity"
             "subdomain" "subdomain"
         }
-        help    "Choose or type a scalar integer primitive attribute. Auto tries class, Entity, entity and subdomain in order, then uses tag 0. Choose msh_physical_tag to retain the original MSH volume tags and names."
+        help    "Choose or type a scalar integer primitive attribute. Auto tries class, Entity, entity and subdomain in order, then uses tag 0. MSH 4.1 prefers the original MSH physical tag when present. Choose msh_physical_tag to retain the original MSH volume tags and names."
     }
     parm {
         name    "flip"
-        label   "Fix Tet Orientation"
+        label   "Fix Orientation"
+        hidewhen "{ export_mode == preserve }"
         type    toggle
         default { "1" }
-        help    "Fix negative tetrahedron orientation for Gmsh and PolyFEM. Turn off to keep the input vertex order."
+        help    "Fix negative volume orientation for Gmsh and PolyFEM. Turn off to keep the input vertex order."
         parmtag { "script_callback_language" "python" }
     }
     parm {
@@ -67,7 +106,7 @@
         label   "Save to MSH"
         type    button
         default { "0" }
-        help    "Write the validated linear tetrahedra to File to Save. Existing files are replaced after validation."
+        help    "Write the validated mesh to File to Save. Existing files are replaced after validation."
         parmtag { "script_callback" "hou.pwd().hdaModule().save_geo(hou.pwd())" }
         parmtag { "script_callback_language" "python" }
     }

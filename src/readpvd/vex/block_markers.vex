@@ -13,13 +13,9 @@ function void marker_face(int pts[]; string block, group) {
 
 string block = s@pvd_block;
 string group = "readpvd_block_" + tolower(block);
-float span = max(getbbox_size(1));
-if (span <= 0) span = max(getbbox_size(0));
-if (span <= 0) span = 1;
-float r = span * chf("../multi_marker_size");
-// Reduce occlusion when a dense layer covers a small part of the view.
-// Keep the footprint independent of body, section and field selections.
-r *= f@readpvd_marker_scale;
+// One reusable, unit-scale template per symbol. The target positions and
+// scales vary with the result, clipping, filter and display settings.
+float r = 1.0;
 vector corners[];
 int faces[];
 int sides = 3;

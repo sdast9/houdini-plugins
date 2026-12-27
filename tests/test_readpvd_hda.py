@@ -1385,4 +1385,18 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if "POLYFEM_TEST_SMOKE_ROOT" in os.environ:
+        main()
+    else:
+        # A September XML smoke frame and newly generated HDF from a newer
+        # binary differed by two energy fields. Build both from this binary
+        # and never refresh derived files in the user's existing smoke-out.
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="readpvd_matched_") as SMOKE_ROOT:
+            SMOKE = os.path.join(SMOKE_ROOT, "quasistatic-semi")
+            os.mkdir(SMOKE)
+            folder = os.path.join(ROOT, "polyfem", "scenes", "semi-implicit")
+            subprocess.run([POLYFEM_BIN, "-j", "quasistatic-semi.json", "-o", SMOKE,
+                            "--log_level", "error", "--max_threads", "1"], cwd=folder,
+                           capture_output=True, text=True, check=True, timeout=900)
+            main()

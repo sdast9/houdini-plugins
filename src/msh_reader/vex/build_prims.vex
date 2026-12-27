@@ -157,3 +157,15 @@ if (haspointattrib(0, "__msh_loose")) {
             setpointgroup(0, "msh_loose_nodes", pt, 1, "set");
     }
 }
+
+// Float arrays already follow the same tet-then-hex primitive order.
+float sj[] = detail(0, "__msh_sj");
+float ratio[] = detail(0, "__msh_ratio");
+if (len(sj) > 0) {
+    addprimattrib(0, "msh_scaled_jacobian", 0.);
+    addprimattrib(0, "msh_edge_ratio", 0.);
+    for (int i = 0; i < len(sj); i++) {
+        setprimattrib(0, "msh_scaled_jacobian", i, sj[i]);
+        setprimattrib(0, "msh_edge_ratio", i, ratio[i]);
+    }
+}

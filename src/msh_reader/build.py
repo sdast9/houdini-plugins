@@ -58,7 +58,8 @@ def _build(out_dir):
                   "tri_conn tri_entity tri_physical tri_order tri_group "
                   "quad_conn quad_entity quad_physical quad_order quad_group "
                   "line_conn line_entity line_physical line_order line_group "
-                  "mesh_dim __msh_invalid __msh_uncertain __msh_precision",
+                  "mesh_dim __msh_invalid __msh_uncertain __msh_precision "
+                  "__msh_sj __msh_ratio",
     })
     cleanup.setNextInput(element_attrs)
 
@@ -124,6 +125,25 @@ def _build(out_dir):
     ptg.append(report_parm)
     ptg.append(surf_parm)
     ptg.append(groups_parm)
+    inspect = hou.ToggleParmTemplate(
+        "inspect_shape", "Inspect Shape Quality", default_value=False,
+        help="Add scaled Jacobian and edge ratio attributes to tet and hex "
+             "corner cells. These scores do not validate curved elements. "
+             "Inversion and precision checks always run.")
+    threshold = hou.FloatParmTemplate(
+        "shape_threshold", "Flag Below", 1, default_value=(.2,), min=0., max=1.,
+        min_is_strict=True, max_is_strict=True,
+        help="Group cells with either score below this threshold in "
+             "msh_low_quality. The suggested 0.2 is a visual aid. Choose a "
+             "threshold appropriate for your model.")
+    show = hou.ToggleParmTemplate(
+        "show_shape", "Highlight Flagged Cells", default_value=False,
+        help="Use orange for low-quality cells and red for invalid cells. "
+             "Hide imported surfaces to inspect occluded volume cells.")
+    ptg.append(inspect)
+    for control in (threshold, show):
+        control.setConditional(hou.parmCondType.HideWhen, "{ inspect_shape == 0 }")
+        ptg.append(control)
     ptg.append(summary_parm)
 
     runtime_sections, _ = section_build.build_runtime_sections(

@@ -35,7 +35,10 @@ def run_units(node):
     if token in _UNIT_SYSTEM_NAMES:
         return _UNIT_SYSTEM_NAMES[token], "chosen on this node"
     path = node.evalParm("PVD_file")
-    params = run_params(path) if path else None
+    # A relocated or resumed output carries its own units. Its adjacent
+    # params.json may contain a checkpoint path or belong to another scene.
+    binding = _measurement_binding(path) if path else None
+    params = run_params(path) if path and binding is None else None
     units = params.get("units") if params else None
     source_label = "recorded by the PolyFEM node"
     if params is None and path:

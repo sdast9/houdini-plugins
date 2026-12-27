@@ -27,6 +27,11 @@ problems. It can also fit Young’s modulus from displacement measurements
 and optimize a selected boundary’s rest shape. Try the [solved examples](docs/fields.md#optimization)
 or start with the built-in channel or cube. View results here or in Read PVD.
 
+For the four core assets, see the [mesh workflow](docs/hdas.md#mesh-workflow),
+[mechanics and restart guide](docs/hdas.md#mechanics-and-recovery) and
+[paired comparison and playback controls](docs/hdas.md#compare-and-replay-results).
+Checkpoint measurements require a compatible solver and are opt-in.
+
 The `.hdanc` files are what you install (see Setup). They are **built from
 `src/`**, which is the source of truth -- Python modules, VEX, and the
 parameter interface. Rebuild any time with:

@@ -39,10 +39,11 @@ OpenCL, and DialogScript sources; rebuild any time with
 /Applications/Houdini/Current/Frameworks/Houdini.framework/Versions/Current/Resources/bin/hython src/build_all.py
 ```
 
-**Standalone writeMSH.** Connect a tetrahedral SOP, choose **File to Save**,
-and click **Save to MSH**. The SOP passes through its input and writes a
-Gmsh 2.2 ASCII file on demand. **Fix Tet Orientation** defaults on and fixes
-negative orientation. Turn it off to keep the input vertex order.
+**Standalone writeMSH.** Connect a solid SOP, choose **File to Save**,
+preview with **Check Mesh** and click **Save to MSH**. The SOP passes
+its input through. The default export writes Gmsh 2.2 ASCII tetrahedra.
+**Fix Orientation** defaults on and corrects negative orientation. Turn it
+off to keep the input vertex order.
 
 The writer takes volume tags from a scalar primitive integer `class` first,
 then `Entity`, `entity`, or `subdomain`. Tag 0 denotes an ungrouped region.
@@ -85,19 +86,133 @@ For a mesh imported with MSH Reader, set **Region Attribute** to
 `msh_physical_tag` to keep the original volume tags, including zero, and
 the accompanying names from `msh_physical_names`. The default `auto`
 keeps the attribute priority above. A typed custom attribute must be a
-scalar integer primitive attribute. The writer saves linear tetrahedra.
-Original point numbering, boundary patches and higher-order nodes are
-outside that round-trip guarantee. A failed preview or save leaves
-an existing destination file intact.
+scalar integer primitive attribute. The default MSH 2.2 export keeps
+linear tetrahedra only. A failed preview or validation leaves an existing
+destination file intact. See the [mesh workflow](#mesh-workflow) for
+named faces and original-file preservation.
 
 **Updating a saved scene.** Keep the same asset paths when possible.
 Restart Houdini or refresh asset libraries. A scene can load a definition
-from the previous path. If controls are missing, check the current definition
-in Asset Manager and select the rebuilt library after opening the scene.
+from the previous path or an **Embedded** copy inside a HIP. If controls
+are missing, check the current definition in Asset Manager and select
+the rebuilt library **after opening the scene**. Save a new copy.
 Install the project `sop_writeMSH.2.hdanc` separately to use its new controls.
 Existing operator type names and parameter names are unchanged.
 
-Tests (headless, also exercise the real PolyFEM binary):
+## Mesh workflow
+
+1. Open the Gmsh file with **MSH Reader**. For tagged surfaces enable
+   **Import Physical Surfaces**. Review **Mesh Report** before editing.
+   **Inspect Shape Quality** computes the scaled Jacobian and the ratio of
+   shortest to longest edge on tetrahedron and hexahedron corners.
+   **Flag Below** places cells failing either score in `msh_low_quality`.
+   The default 0.2 is a starting point for visual review. Use
+   **Highlight Flagged Cells** and hide surface polygons for interior work.
+   Curved elements need separate validation.
+2. In **writeMSH**, choose an export appropriate to the intended edit.
+   **Preserve Original MSH** checks the original bytes, identities and
+   loaded connectivity. With unchanged data it copies the original file
+   exactly, including sparse IDs, high-order connectivity and physical
+   names. Keep the source file or supply the same file via **Relocated
+   Source**. For coordinate changes on supported linear solid meshes,
+   enable **Update Positions**. Unsupported edits are refused.
+   **Solids + Boundaries** rebuilds binary MSH 4.1 entities from linear
+   tetrahedra or hexahedra and attached exterior triangles or quads.
+   **Use Original Precision** checks MSH Reader's source and restores
+   unchanged coordinates by node ID. Edited components keep the SOP
+   values. Turn it off to use the SOP positions throughout. Ordinary
+   geometry without an MSH Reader record uses the current positions.
+   Check tags, names and connectivity in a new file. General CAD entity
+   structure and higher-order interpolation require the original mesh.
+3. Point **PolyFEM** at the verified mesh. Use **Create Sidesets from Gmsh
+   Surfaces** to select groups by name, tag and subdomain. Check the
+   selection count when filtering. The default creates named measurements
+   without loads or constraints. **Create Fixed Supports** explicitly
+   fixes all three displacement components. Existing sidesets are retained.
+   Check warnings for unmatched faces. If the mesh changes after staging,
+   reload it and verify the selections before export.
+
+## Mechanics and recovery
+
+* Use **Check Setup** to review independent rigid motions per connected
+  component, units, near-incompressibility, pressure rims and possible
+  surface crossings. A point restraint alone can still allow rotation.
+  Contact may supply restraint later. The static pair test stops at 64
+  pairs and does not establish clearance, containment or self-contact.
+* **Robust Armijo** remains the default line search. An open pressure
+  patch can stall with an energy line search. For a controlled comparison
+  select **Residual Backtracking** and use a fresh run folder. Verify the
+  applied load, reactions, step convergence and sensitivity to increments.
+* **Run Monitor** shows recent reported steps, solver status, progress,
+  available resource information and suggestions after a failure. A
+  residual or gradient from a subsolve cannot establish force balance.
+  Check the full log and **Solver Info** when comparing runs.
+
+### Carry measurements through a checkpoint
+
+Use a solver with [checkpoint measurement support](https://github.com/sdast9/polyfem/commit/d007947285534bcbdce33825f0dbc11a29edc62e).
+The option is off by default. Older builds can run ordinary scenes.
+
+1. Name at least one sideset. On **Output** enable **Restart JSON**,
+   **Keep Measurements in Checkpoints**, **Nodal Forces** and Volume
+   output. Keep body IDs for identification and save the solution on
+   the nodes. The original solve writes a compact measurement record next
+   to the input settings. The solver checks its identity before including
+   it in the self-contained HDF5 checkpoints.
+2. Resume a checkpoint into a new folder. After successful completion use
+   **Open Results**. This follows the collection recorded in the checkpoint
+   even if the node suggests another filename. A continuation from an old
+   checkpoint can lack named measurements.
+3. To move the results, take the complete output folder, including the
+   PVD, VTM and Volume files, `run-manifest.json` and
+   `houdini-readback.json`. Open its PVD in Read PVD. **Time Mapping**
+   can follow the saved times at the current scene frame rate. A start at
+   0.5 seconds is frame 11 at 20 fps and frame 13 at 24 fps for a run
+   starting at frame 1 and unit time scale.
+4. Use **Force Curves** to inspect the measured reaction. The reader
+   verifies the matching records and Volume files before restoring
+   measurements. Earlier missing steps are gaps, including when old
+   output files are still present. A changed file can invalidate a chart.
+   Restore the matching files, refresh and use **Show Chart** again.
+   These checks detect accidental substitutions. They do not establish
+   authorship or the scientific validity of a model.
+
+## Compare and replay results
+
+* To compare across runs, select **Compare Results** and set **Compare
+  With** to **Another PVD at the Same Time**. Select the reference PVD.
+  The selected primary block must have matching connectivity, ordered
+  rest positions, identifiers and compatible field components. Recorded
+  units must agree. When missing, check them before explicitly confirming.
+  The reader performs no interpolation, registration or unit conversions.
+  **Exact Time** is the default. **Nearest Within Limit** requires a
+  positive gap. Ties, duplicate matches and invalid comparisons are
+  reported. Inspect the actual time gap. Refresh after either run changes.
+* Pick a primary point, give it a **Name**, press **Save Point** and
+  save the HIP. **Recall** checks the saved point against the mesh.
+  **Export Probe Histories** writes the current field and any paired
+  values, time, original point index, identifiers and row status to
+  **History File**. Check `status` for gaps. For paired runs the separate
+  `comparison_units` column records the matching units or your explicit
+  confirmation. Missing values stay missing. Keep the file with
+  your source results. It includes the source paths.
+* **Read Ahead** can prepare one adjacent step after showing step zero
+  or moving in sequence. It skips live runs, small transfers and low-memory
+  conditions. To loop the same view repeatedly enable **Cache Finished
+  Views** as well as **Cache Frames**. Display edits can invalidate the
+  finished views. Start with the option off for interactive adjustments.
+  Both caches share the estimated frame budget. Parsed arrays, in-flight
+  data, Houdini geometry, GPU buffers and other nodes also need memory.
+  Shorten the playback interval when the whole sequence cannot fit.
+* Multi-block display keeps one primary mesh. Only sampled markers from
+  other enabled blocks join the display. Each marker has its own shape
+  and range. Probe the primary, or promote a secondary block to inspect
+  its full geometry. Hidden and empty layers have no selectable marker
+  groups. Cross-run differences apply to the primary.
+
+## Verification scripts
+
+Use Houdini's hython and a matching PolyFEM build.
 
 ```bash
 hython tests/test_inverse_biomechanics.py

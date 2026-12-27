@@ -617,7 +617,7 @@ def main():
     # real dense-BFGS solve rather than accepting UI presence as sufficient.
     line_searches = list(node.parm("method").menuItems())
     assert line_searches == ["Armijo", "RobustArmijo", "Backtracking", "None",
-                             "Wolfe"], line_searches
+                             "Wolfe", "ResidualBacktracking"], line_searches
     method_help = node.parm("method").parmTemplate().help()
     assert "decides how far the solver moves" in method_help
     assert "recommended choice for most simulations" in method_help

@@ -90,14 +90,18 @@ def _exercise_installed_reader(path):
         mesh = path.parent / "triangle.msh"
         mesh.write_text(TRIANGLE, encoding="utf-8")
         node.parm("File").set(str(mesh))
-        # The Python SOP invokes cook from the second part. Its read_msh
-        # lookup must see replacements on the common HDA module.
-        parser = Mock(wraps=mod.read_msh)
-        with patch.dict(namespace, read_msh=parser):
+        # The cook and parser share the HDA namespace. The cook parses the
+        # exact bytes it fingerprints instead of reopening a mutable path.
+        payload = mesh.read_bytes()
+        parser = Mock(wraps=mod._read_msh_data)
+        with patch.dict(namespace, _read_msh_data=parser):
             node.node("read_msh").cook(force=True)
             node.cook(force=True)
             geometry = node.geometry()
-            parser.assert_any_call(str(mesh))
+            parser.assert_any_call(payload)
+        check.assertEqual(geometry.attribValue("msh_source_sha256"),
+                          hashlib.sha256(payload).hexdigest())
+        check.assertEqual(geometry.attribValue("msh_source_path"), str(mesh))
         check.assertEqual(len(geometry.points()), 3)
         check.assertEqual(len(geometry.prims()), 1)
         check.assertFalse(any(Path(entry).resolve().is_relative_to(SRC) for entry in sys.path))

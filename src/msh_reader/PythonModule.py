@@ -23,7 +23,9 @@
 #   lower-dimensional physical groups in 3D are imported as boundary polys
 #   with prim surface_entity (enables gmsh-authored sidesets downstream).
 
+import hashlib
 import json
+import os
 import re
 
 import numpy as np
@@ -158,7 +160,7 @@ def _load_error(inner):
 def mesh_summary_text(node):
     """Read-only Mesh Summary string for the MSH Reader parameter pane."""
     path = node.evalParm("File").strip()
-    for name in ("import_surfaces", "create_groups"):
+    for name in ("import_surfaces", "create_groups", "inspect_shape", "shape_threshold"):
         if node.parm(name) is not None:
             node.evalParm(name)
     if not path:
@@ -171,7 +173,14 @@ def mesh_summary_text(node):
             inner.cook(force=False)
         geo = inner.geometry()
         if geo is not None and geo.findGlobalAttrib("msh_summary") is not None:
-            return str(geo.attribValue("msh_summary"))
+            summary = str(geo.attribValue("msh_summary"))
+            if geo.findGlobalAttrib("__msh_sj") is not None:
+                limit = node.evalParm("shape_threshold")
+                sj = np.array(geo.attribValue("__msh_sj"), dtype=np.float32)
+                ratio = np.array(geo.attribValue("__msh_ratio"), dtype=np.float32)
+                count = np.count_nonzero((sj < limit) | (ratio < limit))
+                summary += f"\n{count:,} below {limit:g} in msh_low_quality (either metric)"
+            return summary
     except hou.Error:
         pass
     return _load_error(inner)
@@ -225,7 +234,13 @@ def cook(node):
         return
 
     try:
-        mesh = read_msh(path)
+        # Bind the digest to the bytes actually parsed, even on a network
+        # share where the file may be replaced during the cook.
+        with open(path, "rb") as source:
+            data = source.read()
+        digest = hashlib.sha256(data).hexdigest()
+        mesh = _read_msh_data(data)
+        del data
     except (OSError, MshParseError) as e:
         raise hou.NodeError(f"Failed to read MSH file: {e}")
     except Exception as e:  # a parser defect: still say which file
@@ -294,9 +309,21 @@ def cook(node):
                      and bool(asset.evalParm("create_groups")))
     import_surfaces = bool(asset.evalParm("import_surfaces"))
     all_names = mesh.get("physical_names", {})
+    for name, text in (("msh_source_path", os.path.abspath(path)),
+                       ("msh_source_sha256", digest)):
+        geo.addAttrib(hou.attribType.Global, name, "", create_local_variable=False)
+        geo.setGlobalAttribValue(name, text)
+    geo.addAttrib(hou.attribType.Global, "msh_imported_surfaces", 0,
+                  create_local_variable=False)
+    geo.setGlobalAttribValue("msh_imported_surfaces", int(import_surfaces))
 
     boundary_families = {3: ("tri", "quad"), 2: ("line",)}.get(mesh_dim, ())
     boundaries = {}
+    tagged_count = sum(int(np.count_nonzero(cells[name]["entity"]))
+                       for name in boundary_families if name in cells)
+    geo.addAttrib(hou.attribType.Global, "msh_source_boundary_count", 0,
+                  create_local_variable=False)
+    geo.setGlobalAttribValue("msh_source_boundary_count", tagged_count)
     if import_surfaces:
         for family in boundary_families:
             if family in cells:
@@ -441,6 +468,11 @@ def cook(node):
         f"Physical groups ({len(prim_tags)}): " + ", ".join(group_labels),
     ]
     flags = []
+    if asset.evalParm("inspect_shape"):
+        if mesh_dim == 3:
+            flags.append(_put_shape_metrics(geo, cells, primary, points))
+        else:
+            flags.append("Shape inspection applies to tetrahedra and hexahedra.")
     if imported_surface_counts:
         flags.append(
             "imported boundaries: "

@@ -144,7 +144,7 @@ def stale_cooked_frames(node):
                     _step_for_frame(times, mapping, frame))
         except (ValueError, OverflowError, hou.Error):
             step = None
-        if step is None or _frame_signature(path, step) != signature:
+        if step is None or _comparison_frame_key(node, path, step) != signature:
             stale.append(frame)
     return stale
 
@@ -169,6 +169,7 @@ def refresh(kwargs=None, force_clear_cache=False):
     """
     node = hou.pwd() if kwargs is None else kwargs["node"]
     pvd_path = node.evalParm("PVD_file")
+    _cancel_ahead(node.sessionId())
     _invalidate_pvd_aggregates(pvd_path)
     try:
         entries = read_pvd(pvd_path)
@@ -207,6 +208,9 @@ def refresh(kwargs=None, force_clear_cache=False):
     sync_available_options({"node": node})
     if force_clear_cache:
         clear_cache(kwargs)
+    elif _cache_views(node):
+        # External reference and display-only files can change independently.
+        toggle_view_cache({"node": node})
 
 
 def _cache_path(key):
@@ -233,7 +237,7 @@ def _invalidate_pvd_aggregates(pvd_path):
             del _FORCE_CURVES[sid]
     record = scene_record_path(path)
     for key in list(_FORCE_NODES_CACHE):
-        if _cache_path(key) == record:
+        if _cache_path(key) in (record, path):
             del _FORCE_NODES_CACHE[key]
     for cache in (_SCAN_CACHE, _EXTREMA_CACHE):
         if _cache_path(cache.get("key")) == path:
@@ -249,7 +253,8 @@ def _invalidate_pvd_caches(pvd_path):
     prefix = folder + os.sep
     _invalidate_pvd_aggregates(pvd_path)
     for cache in (_PVD_CACHE, _VTM_CACHE, _FIELD_INFO_CACHE, _VTU_CACHE,
-                  _FIBER_COMPANION_CACHE, _FIBER_POINT_CACHE, _MANIFEST_CACHE):
+                  _FIBER_COMPANION_CACHE, _FIBER_POINT_CACHE, _MANIFEST_CACHE,
+                  _BINDINGS, _VERIFIED_DIGESTS):
         for key in list(cache):
             if (_cache_path(key) or "").startswith(prefix):
                 del cache[key]
@@ -260,6 +265,7 @@ def start(kwargs=None):
     # other Read PVD nodes warm) and cooked frames, then jump to first frame
     # when Set Playbar Range on Refresh is enabled.
     node = hou.pwd() if kwargs is None else kwargs["node"]
+    _cancel_ahead(node.sessionId())
     watcher = _FOLLOW_WATCHERS.get(node.sessionId())
     if watcher is not None:
         watcher["last_pvd_key"] = None

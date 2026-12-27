@@ -112,6 +112,16 @@ def test_primary(root):
     check_primary(orig, g)
     assert names(g) == {"", "Surface", "Contact", "Points"}
     assert not points(g, "volume")
+    assert g.findPointGroup("readpvd_block_volume") is None
+    assert g.findPrimGroup("readpvd_block_volume") is None
+    n.setParms({"multi_contact_show": 0, "multi_surface_show": 0})
+    one = display(n)
+    check_primary(orig, one)
+    for groups in (one.pointGroups(), one.primGroups()):
+        assert {group.name() for group in groups if group.name().startswith("readpvd_block_")} == {
+            "readpvd_block_points"}
+    n.setParms({"multi_contact_show": 1, "multi_surface_show": 1})
+    g = display(n)
     assert g.findPointAttrib("surface_value").size() == 3
     assert g.findPointAttrib("readpvd_surface_value").size() == 1
     # None of the coincident input faces survive as another shaded sheet.

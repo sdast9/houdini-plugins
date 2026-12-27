@@ -2,7 +2,7 @@
 
 import hou
 
-from .helpers import READ_ONLY, _read_only_text
+from .helpers import READ_ONLY, _callback, _read_only_text
 
 
 def build_multi_block_tab():
@@ -124,14 +124,48 @@ def build_comparison_tab():
     compare = hou.FolderParmTemplate("comparison_folder", "Comparison",
                                      folder_type=hou.folderType.Tabs)
     compare.addParmTemplate(hou.ToggleParmTemplate(
-        "reference_enable", "Compare With Reference Frame",
+        "reference_enable", "Compare Results",
         default_value=False,
         script_callback="hou.phm().reference_options_changed(kwargs)",
         script_callback_language=hou.scriptLanguage.Python,
-        help="Colors the active field by its change from a selected frame. "
+        help="Color the primary block by change from a frame or another simulation. "
              "Requires matching point topology. Parses the reference frame in "
              "addition to the current one, so each frame change does a little "
              "more work while this is on."))
+    changed = _callback("reference_options_changed")
+    source = hou.MenuParmTemplate(
+        "reference_source", "Compare With", ("frame", "result"),
+        menu_labels=("Frame in This Run", "Another PVD at the Same Time"), **changed)
+    source.setConditional(hou.parmCondType.DisableWhen, "{ reference_enable == 0 }")
+    compare.addParmTemplate(source)
+
+    def linked(parm):
+        parm.setConditional(hou.parmCondType.HideWhen, "{ reference_source != result }")
+        parm.setConditional(hou.parmCondType.DisableWhen, "{ reference_enable == 0 }")
+        compare.addParmTemplate(parm)
+
+    linked(hou.StringParmTemplate(
+        "reference_pvd", "Reference PVD", 1, string_type=hou.stringParmType.FileReference,
+        tags={"filechooser_pattern": "*.pvd"}, **changed,
+        help="The same source block, point order, undeformed positions, connectivity, "
+             "IDs and field components must agree. Nothing is interpolated. "
+             "Refresh when either simulation changes."))
+    linked(hou.MenuParmTemplate(
+        "reference_match", "Match Time", ("exact", "nearest"),
+        menu_labels=("Exact Time", "Nearest Within Limit"), **changed,
+        help="Use recorded simulation time. Duplicate matches and equal distances are ambiguous."))
+    gap = hou.FloatParmTemplate(
+        "reference_gap", "Maximum Time Gap", 1, default_value=(0.,),
+        min=0., min_is_strict=True, **changed,
+        help="Largest time difference allowed in the run's time units. Zero accepts exact matches only.")
+    gap.setConditional(hou.parmCondType.HideWhen,
+                       "{ reference_source != result } { reference_match != nearest }")
+    gap.setConditional(hou.parmCondType.DisableWhen, "{ reference_enable == 0 }")
+    compare.addParmTemplate(gap)
+    linked(hou.ToggleParmTemplate(
+        "reference_assume_units", "I Verified Unrecorded Units Match", **changed,
+        help="For result files without a recorded system, confirm both use the same "
+             "length, mass, time and field units. Recorded unit conflicts always block comparison."))
     ref_frame = hou.IntParmTemplate(
         "reference_frame", "Reference Frame", 1, default_value=(0,), min=0,
         script_callback="hou.phm().reference_options_changed(kwargs)",
@@ -143,6 +177,7 @@ def build_comparison_tab():
              "points in both frames.")
     ref_frame.setConditional(
         hou.parmCondType.DisableWhen, "{ reference_enable == 0 }")
+    ref_frame.setConditional(hou.parmCondType.HideWhen, "{ reference_source == result }")
     compare.addParmTemplate(ref_frame)
     ref_mode = hou.MenuParmTemplate(
         "reference_mode", "Comparison Value",
@@ -159,7 +194,9 @@ def build_comparison_tab():
     compare.addParmTemplate(ref_mode)
     ref_status = hou.StringParmTemplate(
         "reference_status", "Reference Comparison Status", 1,
-        default_value=("Comparison is disabled.",),
+        default_expression=("hou.pwd().hdaModule().reference_status_text(hou.pwd())",),
+        default_expression_language=(hou.scriptLanguage.Python,),
+        tags={"editor": "1", "editorlines": "2-5"},
         help="Read-only: whether the reference frame could be loaded and "
              "matched to the current one.")
     ref_status.setConditional(hou.parmCondType.DisableWhen, READ_ONLY)

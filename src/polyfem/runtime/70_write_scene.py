@@ -83,7 +83,9 @@ def build_params(parent, cache=None):
     _guard_forward_json(data)
 
     params_path = os.path.join(input_dir, "params.json")
-    _write_scene_json(params_path, data, indent=4)
+    producer = data.get("provenance")
+    if isinstance(producer, dict):
+        producer.pop("houdini_measurements_sha256", None)
     if sideset_override:
         path = os.path.join(input_dir, SIDESET_RECORD_FILE)
         if os.path.isfile(path):
@@ -96,6 +98,8 @@ def build_params(parent, cache=None):
             os.remove(path)
     else:
         write_scene_record(parent, input_dir, data, plans, motions, cache=cache)
+    # Commit params last, after any measurement digest has been determined.
+    _write_scene_json(params_path, data, indent=4)
     _set_export_report(parent, plans)
     if scene_override:
         note = ("Extra JSON changed geometry, boundary conditions or time. "
@@ -254,8 +258,9 @@ def _vertex_positions(parent, geo, matrix):
 
 def _force_set_label(geo, entry):
     conditions = ", ".join(entry["conditions"]) or "no condition"
+    title = f" [{entry['label']}]" if entry.get("label") else ""
     return (f"Geometry {geo} subdomain {entry['subdomain']} sideset "
-            f"{entry['sideset']} ({conditions})")
+            f"{entry['sideset']}{title} ({conditions})")
 
 
 def write_scene_record(parent, input_dir, data, plans, motions, cache=None):
@@ -306,6 +311,7 @@ def write_scene_record(parent, input_dir, data, plans, motions, cache=None):
             index[corners >= 0] = inverse
             record["force_sets"].append({
                 "label": _force_set_label(geo, entry),
+                **({"name": entry["label"]} if entry.get("label") else {}),
                 "kind": entry["kind"], "geometry": geo, "subdomain": vol,
                 "sideset": entry["sideset"], "body": vol_id(geo, vol),
                 "conditions": entry["conditions"],
@@ -313,6 +319,20 @@ def write_scene_record(parent, input_dir, data, plans, motions, cache=None):
                 "vertices": positions[used].tolist(),
                 "faces": index.tolist()})
     record["materials"] = _material_ui_records(parent, input_dir, data)
+    if (parent.evalParm("checkpoint_measurements") and parent.evalParm("restart_json")
+            and (data.get("output", {}).get("checkpoint") or {}).get("path")):
+        producer = data.get("provenance")
+        if not isinstance(producer, dict) or producer.get("producer") != "houdini":
+            raise hou.NodeError("Preserve Houdini provenance in Extra JSON to keep measurements.")
+        if not isinstance(record.get("timeline"), dict):
+            raise hou.NodeError("Keep Measurements in Checkpoints needs a valid timeline.")
+        # Export only the data needed for postprocessing. Keep HIP, keyframe,
+        # material and external mesh locations out of the checkpoint record.
+        payload = {k: record[k] for k in ("schema", "version", "timeline", "force_sets")}
+        snapshot = os.path.join(input_dir, "hda_measurements.json")
+        _write_scene_json(snapshot, payload)
+        producer["houdini_measurements_sha256"] = _file_digest(snapshot)
+        record["params_sha256"] = _digest(data)
     path = os.path.join(input_dir, SCENE_RECORD_FILE)
     _write_scene_json(path, record)
     return record

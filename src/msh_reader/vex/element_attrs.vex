@@ -7,3 +7,17 @@ int n = primvertexcount(0, @primnum);
 for (int j = 0; j < n; j++)
     c += point(0, "P", vertexpoint(0, vertexindex(0, @primnum, j)));
 v@centroid = c / n;
+
+// Changing a threshold updates only this wrangle, never the disk reader.
+if (chi("../inspect_shape") && hasprimattrib(0, "msh_scaled_jacobian")) {
+    float sj = prim(0, "msh_scaled_jacobian", @primnum);
+    float ratio = prim(0, "msh_edge_ratio", @primnum);
+    int bad = i@is_volume && min(sj, ratio) < chf("../shape_threshold");
+    setprimgroup(0, "msh_low_quality", @primnum, bad);
+    if (chi("../show_shape")) {
+        vector color = {0.72, 0.76, 0.80};
+        if (bad) color = {1.0, 0.39, 0.06};
+        if (inprimgroup(0, "msh_invalid_cells", @primnum)) color = {0.9, 0.04, 0.08};
+        setprimattrib(0, "Cd", @primnum, color);
+    }
+}

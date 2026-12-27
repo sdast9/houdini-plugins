@@ -432,8 +432,8 @@
                 default { "0" }
                 disablewhen "{ is_obstacle# != 0 }"
                 hidewhen "{ is_obstacle# != 0 }"
-                help    "Automatically create boundary sidesets from the 2D physical surface groups in this geometry's .msh file, matching each surface group to this mesh's boundary faces and subdomains."
-                parmtag { "script_callback" "hou.pwd().hm().create_gmsh_sidesets(kwargs)" }
+                help    "Pick physical surfaces by name, tag and subdomain. By default these are measurements. Choose fixed supports only to impose zero displacement."
+                parmtag { "script_callback" "hou.pwd().hm().create_gmsh_sidesets(dict(kwargs, interactive=True))" }
                 parmtag { "script_callback_language" "python" }
             }
             parm {

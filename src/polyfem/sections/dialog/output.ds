@@ -64,6 +64,14 @@
                 parmtag { "filechooser_mode" "write" }
                 parmtag { "script_callback_language" "python" }
             }
+            parm {
+                name    "checkpoint_measurements"
+                label   "Keep Measurements in Checkpoints"
+                type    toggle
+                default { "0" }
+                hidewhen "{ restart_json == 0 }"
+                help    "Include named sidesets and the original timeline in every checkpoint. Read PVD can then recover them after a restart or a move. Requires a solver with Houdini measurement support. Enable Nodal Forces and Volume for reactions. Adds a file verification pass on each saved volume. Leave off for older solvers."
+            }
         }
 
         group {

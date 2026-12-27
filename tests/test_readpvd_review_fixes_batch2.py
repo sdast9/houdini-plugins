@@ -398,6 +398,11 @@ def test_fields_reference_and_options(root, mod):
     reference.cook(force=True)
     assert "matching point topology" in node.evalParm("reference_status")
     assert reference.geometry().findPointAttrib("reference_comparison") is None
+    # Keep the input field intact, but never show ordinary values under a
+    # percentage legend when this frame has no corresponding topology.
+    reduced = node.node("color_reduce").geometry()
+    assert reduced.attribValue("color_field_missing") == 1
+    assert np.isnan(reduced.pointFloatAttribValues("for_color")).all()
     _, _, scan = next(mod._scan_frames(node, str(pvd), [2]))
     np.testing.assert_equal(scan, stress)
     original = n0.read_text()

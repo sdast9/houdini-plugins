@@ -86,6 +86,12 @@ if (present) {
             value = length(v);
     }
 }
+// An unmatched reference frame must never paint the raw current field
+// under the comparison legend. Preserve that original field for inspection.
+if (chi("../reference_enable") && hasdetailattrib(0, "readpvd_no_comparison")) {
+    value = detail(0, "readpvd_no_comparison", 0);
+    present = 0;
+}
 f@for_color = value;
 if (@ptnum == 0)
     setdetailattrib(0, "color_field_missing", present ? 0 : 1, "set");

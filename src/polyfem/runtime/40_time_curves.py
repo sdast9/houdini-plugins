@@ -414,6 +414,9 @@ def resolve_sidesets(parent, geo, num_vols):
             record = {"subdomain": vol, "sideset": j,
                       "group_type": int(grouptype), "pattern": pattern,
                       "conditions": [c["record"] for c in conditions]}
+            label = _boundary_label(parent.evalParm(f"sideset_label{geo}_{vol}_{j}"))
+            if label:
+                record["label"] = label
             plan["records"].append(record)
             text = pattern.strip()
             if not conditions:
@@ -424,6 +427,8 @@ def resolve_sidesets(parent, geo, num_vols):
                         kind, members = members_of(vol, j, text, grouptype,
                                                    conditions, [])
                         measured.append((kind, vol, j, members))
+                        if label:
+                            record["measurement"] = f"{len(members)} {kind}"
                     except hou.Error:
                         pass
                 continue
@@ -525,6 +530,11 @@ def resolve_sidesets(parent, geo, num_vols):
         {"subdomain": int(vol), "sideset": int(j), "kind": kind,
          "members": members, "conditions": []}
         for kind, vol, j, members in measured)
+    labels = {(r["subdomain"], r["sideset"]): r["label"] for r in plan["records"] if "label" in r}
+    for item in plan["sets"]:
+        name = labels.get((item["subdomain"], item["sideset"]))
+        if name:
+            item["label"] = name
     plan["sets"].sort(key=lambda item: (item["subdomain"], item["sideset"]))
     return plan
 
@@ -621,6 +631,10 @@ def sideset_report(plans):
                 else "picked"
             where = (f"{record['count']} {record['kind']}"
                      if "count" in record else "not exported (no conditions)")
+            if record.get("measurement"):
+                where = "measurement only, " + record["measurement"]
+            if record.get("label"):
+                shown = record["label"] + ", " + shown
             conditions = "; ".join(_condition_summary(condition)
                                    for condition in record["conditions"])
             lines.append(

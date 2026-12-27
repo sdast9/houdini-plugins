@@ -55,10 +55,11 @@ def preload_playback(kwargs):
         _message("No output steps in the playback range. Check the PVD file and playbar.")
         return
 
-    cache = node.node("cache1")
+    views = _cache_views(node)
+    cache = node.node("view_cache" if views else "cache1")
     sid = node.sessionId()
     budget = _cache_budget_bytes(node)
-    largest = _CACHE_FRAME_BYTES.get(sid, 0)
+    largest = _combined_frame_bytes(node)
     current = cache_frame(node)
     loaded = 0
     reason = ""
@@ -82,7 +83,8 @@ def preload_playback(kwargs):
                 if geo is None or geo.findGlobalAttrib("topo_key") is None:
                     reason = f"Could not read step {step}. Use Check Sequence for details."
                     break
-                largest = max(largest, int(geo.intrinsicValue("memoryusage")))
+                largest = max(largest, int(geo.intrinsicValue("memoryusage")),
+                              _combined_frame_bytes(node))
                 del geo
                 loaded += 1
     except hou.OperationInterrupted:
@@ -98,7 +100,7 @@ def preload_playback(kwargs):
                 cache.geometryAtFrame(current)
             except hou.Error:
                 pass
-        _cache_contents(node, cache)
+        _cache_contents(node, node.node("cache1"))
         with hou.undos.disabler():
             epoch = node.parm("cache_epoch")
             epoch.set(epoch.eval() + 1)

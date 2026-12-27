@@ -1,0 +1,5 @@
+// Size against the primary rest span. Use the old fallbacks for point meshes.
+float span = max(getbbox_size(1));
+if (span <= 0) span = max(getbbox_size(0));
+if (span <= 0) span = 1;
+f@pscale = span * chf("../multi_marker_size") * f@readpvd_marker_scale;
