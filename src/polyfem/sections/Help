@@ -69,13 +69,43 @@ __Check Setup__ examines independent rigid motions, unit scales, material
 choices, open pressure patches and possible intersections. Review each
 warning in the context of your model. Contacts and motion may change
 support during a run. A surface crossing check cannot rule out containment.
-For a stalled open follower-pressure example, try __Residual Backtracking__
-in a copy and verify the applied load, reactions and convergence.
-The default line search stays unchanged.
+An open follower load can give a nonsymmetric system. If Newton stalls,
+compare __Residual Backtracking__ under Solver > Line Search, then
+__Eigen::SparseLU__ under Solver > Linear. Change one setting at a time.
+Use a fresh folder. SparseLU can require more memory. Verify the applied
+load, reactions, inertia, contact and convergence. No solver setting
+changes when you run these checks.
 
 Open __Run Monitor__ while the solver is running to see recent steps,
-iterations and reported contacts. A gradient is a solver diagnostic.
-Check equilibrium separately with the exported forces.
+iterations, contacts and the reason each step stopped. Hover over the
+__Stop reason__ or use __Copy Report__ for the full message.
+Accepted steps sum all reported subsolve iterations when available.
+A failed attempt shows the count in the stop record. __Last ‖grad‖__
+is the gradient norm from the last subsolve. The linear solver
+and line search come from the run record when available. A dash
+means no reason was recorded. If a step fails, the monitor reports a
+verified rollback only when the solver confirms it. This concerns the
+solver state. Check the output folder separately for a saved checkpoint.
+Hover over __Stop reason__ for the final message and signed directional
+derivative when available. Earlier subsolves can stop on slope even when
+the final reason differs. The tooltip and __Copy Report__ show how often
+this happened and the last such subsolve, numbered from one.
+An accepted step marked __Slope__ met the configured Newton directional
+derivative tolerance. A tighter
+gradient target alone may leave that stop unchanged. Check reactions
+and equilibrium with the exported forces before interpreting results.
+
+A __Lagging__ column appears for steps that repeat a solve with updated
+terms, such as friction. __Not met__ means the solver reported that this
+update did not converge. A step can still be accepted. Hover for the
+residual and tolerance, or use __Copy Report__. Check the log, friction
+and force balance. A small Newton gradient alone cannot settle this check.
+
+For sliding contact, use a solver that exports friction from the saved
+velocity after a restart. Older builds can show a missing or reversed
+friction force in the first resumed frame. Compare with the uninterrupted
+run or export again from the saved checkpoint using a corrected solver.
+Reopening the existing visualization leaves the recorded force unchanged.
 
 == Keep measurements after a restart ==
 

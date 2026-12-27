@@ -145,12 +145,63 @@ Existing operator type names and parameter names are unchanged.
   patch can stall with an energy line search. For a controlled comparison
   select **Residual Backtracking** and use a fresh run folder. Verify the
   applied load, reactions, step convergence and sensitivity to increments.
-* **Run Monitor** shows recent reported steps, solver status, progress,
-  available resource information and suggestions after a failure. A
-  residual or gradient from a subsolve cannot establish force balance.
-  Check the full log and **Solver Info** when comparing runs.
+* An open follower load may also give a nonsymmetric system. LLT and
+  LDLT assume symmetry. If Newton still stalls, compare **Solver >
+  Linear > Eigen::SparseLU**. Change one setting at a time and confirm
+  the recorded method in **Run Monitor**. SparseLU can require more
+  memory. On a skew tetrahedron with two follower loads, the automatic
+  choice on the tested Mac was AccelerateLDLT. It stopped at the
+  iteration limit on step 3. SparseLU finished all 16 steps in one
+  Newton iteration apiece before the obstacle was added. This result
+  is specific to that test. Neither option changes automatically.
+  Check Setup groups faces by pressure and time law before counting open edges.
+  Two adjoining named patches with identical loads can form a single
+  closed surface.
+* **Run Monitor** shows recent steps, progress, resource use and stop
+  reasons. Hover over a reason or use **Copy Report** for the recorded text
+  and signed directional derivative when available. A final **Gradient**
+  label can follow an earlier slope stop. The tooltip and copied report
+  identify how many earlier subsolves explicitly stopped on slope and
+  the last such subsolve, numbered from one, with its derivative when
+  available. A dash means no value was recorded for that entry.
+  For accepted steps, **Iterations** sums the recorded subsolves if all
+  counts are available. **Last ‖grad‖** comes from the final subsolve.
+  For failed attempts, the count comes from the stop record when available.
+  A failed step can include a recorded exception in place of a stopping
+  test. If the solver verifies rollback, the monitor reports recovery of
+  the previous state. Check separately for a saved checkpoint on disk.
+  An accepted **Slope** step met the configured Newton directional
+  derivative tolerance. For accurate slope labels during lagging, use the
+  [updated monitor output](https://github.com/sdast9/polyfem/commit/8896f8c247e5a1e36fa0cafe28b945fc3fd28611)
+  or a later solver. Tightening only the gradient tolerance can
+  leave this stop unchanged. **Direction** denotes a different solver
+  message. A dash means the reason was unavailable. Check applied
+  loads, inertia, contact and reactions separately. A subsolve gradient
+  alone cannot establish force balance. Keep the original run for
+  comparison when checking convergence in a fresh folder.
+* When applicable, **Lagging** shows whether the solver met its separate
+  tolerance after updating a term such as friction. A step can be
+  accepted with **Not met**. The summary also checks earlier recorded
+  steps outside the visible table. Hover over Lagging to see the update
+  number, residual and tolerance. **Copy Report** includes these values
+  for displayed rows. The residual is in objective units and the
+  recorded tolerance may be scaled. Check the run log and force
+  balance before relying on the result.
 
 ### Carry measurements through a checkpoint
+
+Use the [updated checkpoint writer](https://github.com/sdast9/polyfem/commit/11c5fb38970b41a34d11be100426f6b6412bf2ec)
+for fixed and semi-implicit contact. It clears an unused stiffness limit
+that could contain arbitrary values in older files. A resumed solve keeps
+the active stiffness and, for classic adaptive contact, its saved limit.
+
+For sliding contact, use the [saved-velocity fix](https://github.com/sdast9/polyfem/commit/643c4381125274c118d6200f47d0a74465c00523)
+or a later build that includes it. On the first resumed frame, earlier
+builds could show zero friction with implicit Euler or the wrong direction
+with Newmark and BDF2. Both nodal and contact-only outputs can be affected.
+Compare against the uninterrupted run or regenerate from the checkpoint
+with a corrected build. Reopening the old visualization alone cannot
+restore those values.
 
 Use a solver with [checkpoint measurement support](https://github.com/sdast9/polyfem/commit/d007947285534bcbdce33825f0dbc11a29edc62e).
 The option is off by default. Older builds can run ordinary scenes.
@@ -215,6 +266,30 @@ The option is off by default. Older builds can run ordinary scenes.
 ## Verification scripts
 
 Use Houdini's hython and a matching PolyFEM build.
+
+For the numerical checks, use the isolated invocation in
+[the simulation test guide](../tests/simulation_oracle_pipeline.md)
+with the appropriate script name. Start each script with fresh preferences
+and a new output directory. The pressure and measurement checks need a
+[checkpoint-capable build](https://github.com/sdast9/polyfem/commit/11c5fb38970b41a34d11be100426f6b6412bf2ec).
+
+* `test_residual_mechanics.py` checks an open pressure face, continuation
+  and a separate constrained contact equilibrium.
+* `test_pressure_contact_pulse.py` combines those effects. A clamped
+  tetrahedron moves into and out of contact range of a rigid triangle
+  during a pressure pulse. Its gap stays positive.
+  Compare the numerical solution with scalar equilibrium at each of the
+  17 saved times, including contact at steps 2 through 14. Resume at
+  step 8 and require the same results in XML and HDF. This test uses
+  stricter stopping settings on its own model. Choose settings for
+  each problem's units and scale.
+* `test_pressure_coupled.py` moves the apex in all three directions
+  under two distinct pressures. A separate computation uses the two
+  current face vectors and reduces the normal contact balance to a
+  scalar root. Check the unobstructed case, the active obstacle and a
+  translated and rotated copy in both encodings, including restarts.
+* `test_checkpoint_measurements.py` checks named force curves through
+  relocation, changed output strides and file substitution.
 
 ```bash
 hython tests/test_inverse_biomechanics.py

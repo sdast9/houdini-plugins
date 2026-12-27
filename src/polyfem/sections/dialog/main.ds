@@ -125,7 +125,7 @@
             type    button
             joinnext
             default { "0" }
-            help    "Follow the latest recorded nonlinear steps, gradient norms, active contacts, solver memory and timing. Updates once per second while open. Linear runs can have no nonlinear records."
+            help    "Follow recent nonlinear steps, stop reasons, gradient norms, contacts, memory and timing. Hover over Stop reason or Lagging for details. A step can be accepted even if the lagged update missed its tolerance. Check force balance independently. Updates once per second while open. Linear runs can have no nonlinear records."
             parmtag { "script_callback" "hou.phm().run_monitor(kwargs)" }
             parmtag { "script_callback_language" "python" }
         }
