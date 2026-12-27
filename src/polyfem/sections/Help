@@ -73,8 +73,13 @@ An open follower load can give a nonsymmetric system. If Newton stalls,
 compare __Residual Backtracking__ under Solver > Line Search, then
 __Eigen::SparseLU__ under Solver > Linear. Change one setting at a time.
 Use a fresh folder. SparseLU can require more memory. Verify the applied
-load, reactions, inertia, contact and convergence. No solver setting
-changes when you run these checks.
+load, reactions, inertia, contact and convergence.
+
+For an open pressure patch, __Check Setup__ can offer a change to one
+Newton setting. __Keep Settings__ is the default. Choosing an option
+updates the node and its report. Undo restores the previous setting.
+No simulation starts. Linked, animated or locked controls stay untouched.
+To protect existing results, choose a fresh folder before running.
 
 Open __Run Monitor__ while the solver is running to see recent steps,
 iterations, contacts and the reason each step stopped. Hover over the

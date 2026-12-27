@@ -101,15 +101,20 @@ def _pressure_edges(faces):
     return int((counts == 1).sum()), int((counts > 2).sum())
 
 
+def _pressure_comparisons(linear, method, search):
+    """Return menu, current token, proposed token, label and location."""
+    if method != "Newton":
+        return
+    if search and search != "ResidualBacktracking":
+        yield ("method", search, "ResidualBacktracking", "Residual Backtracking", "Solver > Line Search")
+    if linear == "auto" or linear.endswith(("LDLT", "LLT", "::ConjugateGradient", "::MINRES")):
+        yield ("solver", linear, "Eigen::SparseLU", "Eigen::SparseLU", "Solver > Linear")
+
+
 def _pressure_settings(linear, method, search):
     """Suggest one independent comparison at a time for an open follower load."""
-    if method != "Newton":
-        return ""
-    advice = []
-    if search and search != "ResidualBacktracking":
-        advice.append("Residual Backtracking under Solver > Line Search")
-    if linear == "auto" or linear.endswith(("LDLT", "LLT", "::ConjugateGradient", "::MINRES")):
-        advice.append("Eigen::SparseLU under Solver > Linear")
+    advice = [f"{label} under {where}" for _, _, _, label, where in
+              _pressure_comparisons(linear, method, search)]
     if not advice:
         return ""
     return " If convergence stalls, compare " + " and ".join(advice) + (
@@ -127,6 +132,7 @@ def _pressure_review(parent, geo, plan, warnings):
                 name = sid if key == "pressure_cavity" else json.dumps(entry, sort_keys=True)
                 groups.setdefault((key, name), []).append(sid)
     open_patches = []
+    needs_mesh_review = False
     for (key, _), ids in groups.items():
         faces = plan["face_vids"][np.isin(plan["face_ids"], ids)]
         rim, shared = _pressure_edges(faces)
@@ -135,7 +141,11 @@ def _pressure_review(parent, geo, plan, warnings):
         names = ", ".join(str(i) for i in ids[:4])
         if len(ids) > 4:
             names += f" and {len(ids) - 4} more"
-        desc = f"{names} ({rim} open edge(s), {shared} nonmanifold edge(s))"
+        counts = [f"{n} {kind} edge{'s' if n != 1 else ''}"
+                  for n, kind in ((rim, "open"), (shared, "nonmanifold")) if n]
+        desc = f"{names} ({', '.join(counts)})"
+        if shared or key == "pressure_cavity":
+            needs_mesh_review = True
         if key == "pressure_cavity":
             warnings.append(f"Geometry {geo} • Cavity on boundary {desc}. "
                             "A cavity needs a closed surface. Check for missing faces.")
@@ -145,12 +155,15 @@ def _pressure_review(parent, geo, plan, warnings):
         first = " • ".join(open_patches[:4])
         if len(open_patches) > 4:
             first += f" • plus {len(open_patches) - 4} more pressure groups"
-        advice = _pressure_settings(*(_menu_token(parent, p)
-                                      for p in ("solver", "solver_nl", "method")))
+        advice = "" if needs_mesh_review else _pressure_settings(*(
+            _menu_token(parent, p) for p in ("solver", "solver_nl", "method")))
         warnings.append(
-            f"Geometry {geo} • Follower pressure on {first}. An open patch can be "
-            "intentional. Its force can disagree with energy descent and give a "
-            "nonsymmetric linear system." + advice + " Check force balance and convergence.")
+            f"Geometry {geo} • Follower pressure on {first}. "
+            "The load can oppose energy descent and make the system nonsymmetric."
+            + advice + " Check force balance.")
+    # False vetoes shortcuts if any load needs a topology review. None means
+    # this geometry has no open follower loads.
+    return False if needs_mesh_review else (True if open_patches else None)
 
 
 def _surface_crossings(first, second):
@@ -199,14 +212,17 @@ def _review_contacts(parent, geos, obstacles, warnings, notes):
 def _review_mechanics(parent, plans, simulated, obstacles, warnings, notes):
     def inspect(label, fn, *args):
         try:
-            fn(*args)
+            return fn(*args)
         except (hou.Error, ValueError, IndexError, np.linalg.LinAlgError) as exc:
             warnings.append(f"{label} could not be checked. {_error_text(exc)}")
+            return False
+    pressure = []
     for geo, plan in plans.items():
         if parent.evalParm("quasistatic"):
             inspect(f"Geometry {geo} support", _support_review, parent,
                     geo, plan, warnings, notes)
-        inspect(f"Geometry {geo} pressure", _pressure_review, parent, geo, plan, warnings)
+        pressure.append(inspect(f"Geometry {geo} pressure", _pressure_review,
+                                parent, geo, plan, warnings))
     if parent.evalParm("enable") and simulated:
         inspect("Static contact", _review_contacts, parent, simulated,
                 obstacles, warnings, notes)
@@ -243,3 +259,4 @@ def _review_mechanics(parent, plans, simulated, obstacles, warnings, notes):
     if parent.evalParm("extra_params_json").strip():
         notes.append("Additional JSON can override the settings checked here. "
                      "Verify the exported input before solving.")
+    return True in pressure and False not in pressure

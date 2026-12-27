@@ -177,6 +177,71 @@ def queued_start(root):
     print("PASS idle reads respect visibility, playhead, disabling and deletion")
 
 
+def playback_activity(root):
+    """Probe the per-cook lifetime without loading any platform APIs."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    n, m = reader(root)
+    option = n.parm("sustain_playback")
+    assert not option.eval() and not n.evalParm("mac_playback_ui")
+    assert "mac_playback_ui" in option.parmTemplate().conditionals()[hou.parmCondType.HideWhen]
+    assert "follow_running" in option.parmTemplate().conditionals()[hou.parmCondType.DisableWhen]
+    n.setDisplayFlag(True)
+    env = m.cook_frame.__globals__
+    platform = SimpleNamespace(platform="darwin")
+    api = Mock()
+    stop = Mock()
+    api.return_value.return_value = stop
+    clock = Mock()
+    clock.isPlaying.return_value = True
+    desktop = Mock(return_value=True)
+    runtime = SimpleNamespace(isUIAvailable=desktop, playbar=clock)
+    data = Mock(return_value=73)
+
+    with patch.dict(env, {"sys": platform, "hou": runtime, "_asset_of": lambda node: n,
+                          "_mac_activity_api": api, "_cook_frame_data": data}):
+        assert m.cook_frame(None) == 73
+        option.set(1)
+        for item, value in ((platform, "win32"), (platform, "linux")):
+            item.platform = value
+            assert m.cook_frame(None) == 73
+        platform.platform = "darwin"
+        desktop.return_value = False
+        assert m.cook_frame(None) == 73
+        desktop.return_value = True
+        clock.isPlaying.return_value = False
+        assert m.cook_frame(None) == 73
+        clock.isPlaying.return_value = True
+        n.setDisplayFlag(False)
+        assert m.cook_frame(None) == 73
+        n.setDisplayFlag(True)
+        n.parm("follow_running").set(1)
+        assert m.cook_frame(None) == 73
+        n.parm("follow_running").set(0)
+        with patch.dict(env, {"threading": Mock()}):
+            assert m.cook_frame(None) == 73
+        api.assert_not_called()
+        assert m.cook_frame(None) == 73
+        stop.assert_called_once_with()
+        data.side_effect = RuntimeError("frame unavailable")
+        try:
+            m.cook_frame(None)
+        except RuntimeError as exc:
+            assert "frame unavailable" in str(exc)
+        else:
+            raise AssertionError("Frame exception was lost")
+        assert stop.call_count == 2
+        data.side_effect = None
+        api.return_value = None
+        assert m.cook_frame(None) == 73
+        api.side_effect = OSError("host library unavailable")
+        assert m.cook_frame(None) == 73
+        assert stop.call_count == 2
+    n.destroy()
+    print("PASS optional desktop playback activity, cleanup and ordinary reads on unsupported hosts")
+
+
 if __name__ == "__main__":
     asset = Path(__file__).resolve().parents[1] / "object_readPVD.1.0.hdanc"
     hou.hda.installFile(str(asset), oplibraries_file=None, force_use_assets=True)
@@ -185,3 +250,4 @@ if __name__ == "__main__":
         scene(root)
         exercise(root)
         queued_start(root)
+        playback_activity(root)

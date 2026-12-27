@@ -156,7 +156,14 @@ Existing operator type names and parameter names are unchanged.
   is specific to that test. Neither option changes automatically.
   Check Setup groups faces by pressure and time law before counting open edges.
   Two adjoining named patches with identical loads can form a single
-  closed surface.
+  closed surface. For an open follower load, **Check Setup** can offer
+  **Set Residual Backtracking** and **Set Eigen::SparseLU**. **Keep Settings**
+  is the default. Each action updates one Newton setting and refreshes
+  the report. Undo restores the previous value. No simulation starts and
+  no output files change. Use a fresh comparison folder when you run.
+  These actions leave locked and animated parameters alone and stay
+  hidden for active runs, checkpoint resumes, extra JSON overrides and
+  topology problems such as open cavities or nonmanifold loads.
 * **Run Monitor** shows recent steps, progress, resource use and stop
   reasons. Hover over a reason or use **Copy Report** for the recorded text
   and signed directional derivative when available. A final **Gradient**
@@ -257,6 +264,12 @@ The option is off by default. Older builds can run ordinary scenes.
   Both caches share the estimated frame budget. Parsed arrays, in-flight
   data, Houdini geometry, GPU buffers and other nodes also need memory.
   Shorten the playback interval when the whole sequence cannot fit.
+* On a Mac, try **Sustain Playback on Mac** if long sequences stall during
+  Play. It is off by default. Each displayed frame read can request user
+  activity until the cook finishes or fails. This may use more power and
+  still allows idle sleep. It skips scrubbing, live runs, headless and worker
+  reads, Low Power Mode and serious thermal pressure. The data, viewport
+  and system load still affect playback speed.
 * Multi-block display keeps one primary mesh. Only sampled markers from
   other enabled blocks join the display. Each marker has its own shape
   and range. Probe the primary, or promote a secondary block to inspect

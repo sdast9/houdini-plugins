@@ -381,7 +381,9 @@ def check_setup(parent, purpose="check", cache=None, *, raise_shared=False):
     _timeline_findings(parent, obstacles, errors, notes, cache=cache)
 
     if purpose == "check" and not errors:
-        _review_mechanics(parent, review_plans, simulated, obstacles, warnings, notes)
+        open_follower = _review_mechanics(parent, review_plans, simulated, obstacles, warnings, notes)
+        if cache is not None:
+            cache["open_follower"] = bool(open_follower)
     notes.extend(_expert_notes(parent))
     hdf5 = _hdf5_note(parent)
     if hdf5:
@@ -638,13 +640,73 @@ def _set_check_report(parent, report):
             parm.set(setup_report_text(report))
 
 
+def _editable_pressure_options(parent):
+    """Leave linked, animated, locked and overridden solver controls alone."""
+    if (_resume_checkpoint(parent) or _parse_extra_params_json(parent)
+            or parent.parm("solver_nl").keyframes() or active_run(parent) is not None):
+        return []
+    options = _pressure_comparisons(*(_menu_token(parent, key)
+                                      for key in ("solver", "solver_nl", "method")))
+    result = []
+    for option in options:
+        name, _, target, _, _ = option
+        parm = parent.parm(name)
+        if (not parm.keyframes() and not parm.isLocked() and not parm.isDisabled()
+                and parm.getReferencedParm() == parm and target in parm.menuItems()):
+            result.append(option)
+    return result
+
+
+def _offer_pressure_comparison(parent, report):
+    """Only called from an explicit Check Setup in the desktop UI."""
+    options = _editable_pressure_options(parent)
+    if not options:
+        _message(setup_report_text(report))
+        return report
+    buttons = ("Keep Settings",) + tuple("Set " + opt[3] for opt in options)
+    hint = "No run starts. Compare one change in a fresh folder."
+    if any(opt[0] == "solver" for opt in options):
+        hint += " SparseLU may need more memory."
+    choice = hou.ui.displayMessage(
+        hint + "\n\n" + "\n\n".join(report["warnings"]), buttons=buttons, default_choice=0,
+        close_choice=0, title="Check Setup", severity=hou.severityType.Warning,
+        details=setup_report_text(report), details_label="Full setup report",
+        details_expanded=False)
+    if not 1 <= choice <= len(options):
+        return report
+    option = options[choice - 1]
+    name, _, target, label, where = option
+    if option not in _editable_pressure_options(parent):
+        _message("The setup changed. Check it again before changing solver settings.")
+        return report
+    parm = parent.parm(name)
+    with hou.undos.group("Set PolyFEM " + label):
+        try:
+            parm.set(parm.menuItems().index(target), follow_parm_reference=False)
+        except hou.Error as exc:
+            _message(f"Could not set {label}. {_error_text(exc)}")
+            return report
+        updated = check_setup(parent, "check", raise_shared=True)
+        updated["notes"].append(f"Set {label} under {where}. Use Undo to restore the previous value.")
+        # The menu and displayed advice must undo together. An ordinary
+        # inspection still leaves the undo stack alone.
+        output = parent.parm("check_report")
+        if output is not None:
+            output.set(setup_report_text(updated))
+    _status(f"Set {label}. Check the updated report before running.")
+    return updated
+
+
 def check_setup_button(kwargs):
     """Check Setup button: list every problem at once."""
     parent = kwargs["node"]
-    report = check_setup(parent, "check", raise_shared=True)
+    cache = {}
+    report = check_setup(parent, "check", cache=cache, raise_shared=True)
     _set_check_report(parent, report)
     if report["errors"] and not _resume_checkpoint(parent):
         _raise_saint_venant_axes(parent)
+    if hou.isUIAvailable() and cache.get("open_follower") and not report["errors"]:
+        return _offer_pressure_comparison(parent, report)
     if report["errors"] or report["warnings"]:
         _message(setup_report_text(report))
     else:

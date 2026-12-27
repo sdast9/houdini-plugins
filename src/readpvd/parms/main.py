@@ -186,6 +186,23 @@ def build_main_tab():
     ahead.setConditional(hou.parmCondType.DisableWhen,
                          "{ cache == 0 } { follow_running == 1 }")
     main.addParmTemplate(ahead)
+    mac_ui = hou.IntParmTemplate(
+        "mac_playback_ui", "Mac Playback UI", 1,
+        default_expression=("int(__import__('sys').platform == 'darwin' and hou.isUIAvailable())",),
+        default_expression_language=(hou.scriptLanguage.Python,))
+    mac_ui.hide(True)
+    main.addParmTemplate(mac_ui)
+    sustain = hou.ToggleParmTemplate(
+        "sustain_playback", "Sustain Playback on Mac", default_value=False,
+        help="Try this if long playback slows when Houdini is in the background. "
+             "Mark each displayed result read as user activity during playback. "
+             "May use more power. Allows idle sleep. Skips live runs, Low Power "
+             "Mode and serious thermal pressure. Playback speed still depends "
+             "on the data, viewport and system load.")
+    sustain.setConditional(hou.parmCondType.HideWhen, "{ mac_playback_ui == 0 }")
+    sustain.setConditional(hou.parmCondType.DisableWhen,
+                           '{ follow_running == 1 } { PVD_file == "" }')
+    main.addParmTemplate(sustain)
     keep_view = hou.ToggleParmTemplate(
         "cache_view", "Cache Finished Views", default_value=False,
         script_callback="hou.phm().toggle_view_cache(kwargs)",

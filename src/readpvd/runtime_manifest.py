@@ -31,6 +31,7 @@ PARTS = [
     ("32_linked_results", ("readpvd", "runtime", "32_linked_results.py")),
     ("36_read_ahead", ("readpvd", "runtime", "36_read_ahead.py")),
     ("38_saved_probes", ("readpvd", "runtime", "38_saved_probes.py")),
+    ("58_mac_playback", ("readpvd", "runtime", "58_mac_playback.py")),
 ]
 
 # The old builder replaced each include marker in place. Preserve the source

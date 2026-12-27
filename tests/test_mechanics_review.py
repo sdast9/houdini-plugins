@@ -2,7 +2,7 @@
 from pathlib import Path
 import json
 import tempfile
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import hou
 import numpy as np
@@ -43,9 +43,15 @@ def check_support(s):
         mod._pressure_review(n, 1, plan, warnings)
         return warnings
     assert not pressure(), "A uniform closed load can span named surfaces"
+    assert mod._pressure_review(n, 1, plan, []) is None
+    duplicate = dict(plan, face_vids=np.vstack([tri, tri[0]]),
+                     face_ids=np.append(plan["face_ids"], 91))
+    assert mod._pressure_review(n, 1, duplicate, []) is False
     plan["conditions"][92][0][1]["interpolation"] = [0, 2]
     warning, = pressure()
-    assert warning.count("4 open edge") == 2 and "nonsymmetric" in warning
+    assert mod._pressure_review(n, 1, plan, []) is True
+    assert warning.count("4 open edges") == 2 and "nonsymmetric" in warning
+    assert "0 nonmanifold" not in warning
     assert "Residual Backtracking" in warning and "SparseLU" in warning
     n.parm("method").set("ResidualBacktracking")
     warning, = pressure()
@@ -61,6 +67,7 @@ def check_support(s):
     for sid in plan["conditions"]:
         plan["conditions"][sid] = [("pressure_cavity", {"value": 4})]
     assert len(pressure()) == 2 and all("cavity" in w for w in pressure())
+    assert mod._pressure_review(n, 1, plan, []) is False
     a = n.node("null_1").geometry()
     for offset, expected in [(.35, True), (1.5, False)]:
         b = hou.Geometry()
@@ -69,6 +76,75 @@ def check_support(s):
         assert bool(mod._surface_crossings(a, b)) == expected
     assert n.parm("run_monitor") is not None
     print("PASS pin, edge, clamp, open pressure, material and intersection checks")
+
+
+def check_pressure_actions(s):
+    n, mod = s.node, s.mod
+    s.sideset("0", 3, "4")
+    before = {p.name: p.read_bytes() for p in Path(s.work).iterdir() if p.is_file()}
+    names = ("method", "solver")
+    tokens = lambda: tuple(n.parm(k).evalAsString() for k in names)
+    initial = tokens()
+    assert initial == ("RobustArmijo", "auto")
+    options = mod._editable_pressure_options
+    assert [o[0] for o in options(n)] == list(names)
+    # Running Check Setup in a batch job never changes the menus.
+    report = mod.check_setup_button({"node": n})
+    assert not report["errors"] and "open edge" in str(report), report
+    assert tokens() == initial
+    ui = Mock()
+    def select(index):
+        ui.displayMessage.reset_mock()
+        ui.displayMessage.return_value = index
+        with patch.object(hou, "isUIAvailable", return_value=True), \
+                patch.object(hou, "ui", ui, create=True):
+            result = mod.check_setup_button({"node": n})
+        ui.displayMessage.assert_called_once()
+        prompt = ui.displayMessage.call_args.kwargs
+        assert prompt["default_choice"] == prompt["close_choice"] == 0
+        assert prompt["buttons"][0] == "Keep Settings"
+        assert not prompt["details_expanded"] and "open edge" in prompt["details"]
+        message, = ui.displayMessage.call_args.args
+        assert "fresh folder" in message and "open edge" in message and "Note:" not in message
+        return result, prompt["buttons"]
+    _, actions = select(0)
+    assert tokens() == initial and len(actions) == 3
+    assert "Residual Backtracking" in actions[1] and "SparseLU" in actions[2]
+    report, _ = select(1)
+    assert tokens() == ("ResidualBacktracking", "auto")
+    assert "Set Residual Backtracking" in str(report["notes"])
+    assert "compare Eigen::SparseLU" in n.evalParm("check_report")
+    assert "compare Residual Backtracking" not in n.evalParm("check_report")
+    report, actions = select(1)
+    assert len(actions) == 2 and "SparseLU" in actions[1]
+    assert tokens() == ("ResidualBacktracking", "Eigen::SparseLU")
+    assert not options(n)
+    assert all("compare " not in w for w in report["warnings"] if "open edge" in w)
+    assert "Set Eigen::SparseLU" in n.evalParm("check_report")
+    for key, token in zip(names, initial):
+        n.parm(key).set(token)
+    select(2)
+    assert tokens() == ("RobustArmijo", "Eigen::SparseLU")
+    n.parm("solver").set("auto")
+    n.parm("method").lock(True)
+    assert [o[0] for o in options(n)] == ["solver"]
+    n.parm("method").lock(False)
+    n.parm("method").setExpression('ch("solver_nl")', language=hou.exprLanguage.Hscript)
+    assert [o[0] for o in options(n)] == ["solver"]
+    assert n.parm("method").getReferencedParm() == n.parm("solver_nl")
+    n.parm("method").deleteAllKeyframes()
+    n.parm("method").set("RobustArmijo")
+    n.parm("extra_params_json").set('{"solver":{"linear":{"solver":"Eigen::SparseLU"}}}')
+    assert not options(n)
+    n.parm("extra_params_json").set("")
+    with patch.dict(options.__globals__, {"active_run": lambda node: {"pid": 12}}):
+        assert not options(n)
+    assert tokens() == initial
+    with patch.dict(options.__globals__, {"_resume_checkpoint": lambda node: "state.hdf5"}):
+        assert not options(n)
+    assert before == {p.name: p.read_bytes() for p in Path(s.work).iterdir() if p.is_file()}
+    assert not (Path(s.work) / "input/params.json").exists()
+    print("PASS explicit pressure choices, cancellation, batch, active and protected controls")
 
 
 def check_monitor(s):
@@ -241,5 +317,6 @@ if __name__ == "__main__":
         s = Scene(tmp, "review")
         with patch("subprocess.run") as launch:
             check_support(s)
+            check_pressure_actions(Scene(tmp, "open"))
             launch.assert_not_called()
         check_monitor(s)

@@ -93,6 +93,13 @@ budget with the data cache. An edit can invalidate the displayed frames,
 so keep this off when exploring many display options. After a rerun or
 file replacement press __Refresh / Set Playbar__.
 
+If the Mac desktop slows down during long runs, try __Sustain Playback on Mac__.
+It is off by default. While the playbar runs, Read PVD marks each displayed
+frame read as user activity and ends that activity when the read finishes
+or fails. This can use more power. It allows idle sleep and skips live
+runs, manual scrubbing, background workers, Low Power Mode and serious
+thermal pressure. Speed still depends on the data, viewport and system load.
+
 == Principal-direction glyphs and fibers ==
 
 * __Analysis > Show Principal-Direction Glyphs__: draws the 1st, 2nd, and/or

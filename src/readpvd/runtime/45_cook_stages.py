@@ -170,8 +170,17 @@ def _note_initial_cell_orientation(asset, mesh):
 
 
 def cook_frame(node):
-    geo = node.geometry()  # copy of input geometry (points + prims)
     asset = _asset_of(node)
+    finish = _begin_playback_frame(asset)
+    try:
+        return _cook_frame_data(node, asset)
+    finally:
+        if finish is not None:
+            finish()
+
+
+def _cook_frame_data(node, asset):
+    geo = node.geometry()  # copy of input geometry (points + prims)
     pvd_path = asset.evalParm("PVD_file")
     if not pvd_path:
         return
