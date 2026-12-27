@@ -230,9 +230,10 @@ def build_main_tab():
         default_expression=(
             "hou.pwd().hdaModule().cache_status_text(hou.pwd())",),
         default_expression_language=(hou.scriptLanguage.Python,),
-        help="Read-only: how many frames the cache holds and the memory "
-             "they use, and how many fit within Cache Memory Limit at the "
-             "largest measured size since Clear Cache.")
+        help="Shows the current count and estimated capacity. With Cache Finished "
+             "Views on, look at the view count first. A saved view can skip the raw "
+             "cache, so its count may be unavailable. Pending counts update after "
+             "a frame cooks. Checking status never loads a frame.")
     cache_status.setConditional(hou.parmCondType.DisableWhen, READ_ONLY)
     main.addParmTemplate(cache_status)
     memory_status = hou.StringParmTemplate(

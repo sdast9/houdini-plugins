@@ -78,7 +78,11 @@ playhead. If several frames show one step, it loads that step once.
 Press Esc to stop early. Steps already loaded remain available. Turn
 off __Follow Running Simulation__ before preloading a finished run.
 
-__Cache Status__ shows how many steps are in memory.
+__Cache Status__ shows the number held and how many fit. With __Cache
+Finished Views__ on, it shows the finished view count first. Displaying
+a saved view can skip the raw data cache. Its count may then be
+unavailable. A pending count updates after a frame cooks. Checking
+status will not load a frame.
 __Cache Memory Limit__ sets an estimated capacity based on the largest frame seen
 since __Clear Cache__. Houdini keeps at least one frame. Parsed files
 and other nodes also need memory. If the entire range will not fit,

@@ -400,28 +400,31 @@ _VIEW_CONTENTS = {}
 _CACHE_CLEARED = set()
 
 
-def _cache_contents(node, cache_node, *, view=False):
+def _cache_contents(node, cache_node, *, view=False, current_only=False):
     """(frames cached, memory text) as the Cache SOP reports them.
 
     Reading the info tree of a node that needs to cook would cook it (and,
     right after Clear Cache, re-cache the frame on screen), so a dirty cache
-    reports the last known contents instead.
+    can only report the last known contents. The status display requests
+    current counts only. A finished-view hit can skip the raw SOP entirely.
     """
     key = node.sessionId()
     history = _VIEW_CONTENTS if view else _CACHE_CONTENTS
+    fallback = None if current_only else history.get(key)
     if cache_node.needsToCook():
-        if key in _CACHE_CLEARED:
+        if (key in _CACHE_CLEARED and not _COOKED_FRAMES.get(key)
+                and not _CACHE_FRAME_BYTES.get(key) and not _VIEW_FRAME_BYTES.get(key)):
             return 0, "0 B"
-        return history.get(key)
+        return fallback
     try:
         rows = dict(cache_node.infoTree(verbose=False).branches()[
             "Cache SOP Info"].rows())
         contents = (int(rows["Geometries Cached"].split("/")[0]),
                     rows["Memory Used"])
     except (hou.Error, KeyError, ValueError, AttributeError):
-        return history.get(key)
+        return fallback
     history[key] = contents
-    if contents[0] > 1:
+    if contents[0]:
         _CACHE_CLEARED.discard(key)
     return contents
 
@@ -468,39 +471,43 @@ def cache_status_text(node):
     budget = _cache_budget_bytes(node)
     size = _combined_frame_bytes(node)
     cache_node = node.node("cache1")
-    contents = (_cache_contents(node, cache_node)
-                if cache_node is not None else None)
-    # Put count and estimated capacity first, even in a narrow parameter pane.
-    held = used = ""
-    if contents is not None:
-        count, memory = contents
-        if count <= 1 and node.sessionId() in _CACHE_CLEARED:
-            held = "Cleared: "
-        held += f"{count} frame{'s' if count != 1 else ''} cached"
-        used = f" | {memory} used"
-    if _cache_views(node):
-        # A finished-view hit skips the raw SOP. The first inspection on
-        # that frame can still show the view count without forcing a cook.
+    raw = (_cache_contents(node, cache_node, current_only=True)
+           if cache_node is not None else None)
+    # Lead with the cache that can serve a repeat, even in a narrow pane.
+    finished = _cache_views(node)
+    current = raw
+    if finished:
         view = node.node("view_cache")
-        views = _cache_contents(node, view, view=True) if view is not None else None
-        raw = f"Raw {contents[1]}" if contents is not None else "Raw size pending"
-        if views is None:
-            used = f" | {raw} | view size pending"
+        current = (_cache_contents(node, view, view=True, current_only=True)
+                   if view is not None else None)
+    held = "View count pending" if finished else "Frame count pending"
+    used = ""
+    if current is not None:
+        count, memory = current
+        suffix = "s" if count != 1 else ""
+        if count == 0 and node.sessionId() in _CACHE_CLEARED:
+            held = "Cleared: 0 frames cached"
+        elif finished:
+            held = f"{count} finished view{suffix}"
         else:
-            count, size_text = views
-            used = (f" | {raw} + {count} finished view"
-                    f"{'s' if count != 1 else ''} {size_text}")
+            held = f"{count} frame{suffix} cached"
+        used = f" | {memory} used"
+    if finished:
+        if raw is None:
+            used += " | Raw count unavailable"
+        else:
+            count, memory = raw
+            used += f" | {count} raw frame{'s' if count != 1 else ''} {memory}"
     if not size:
-        prefix = f"{held} | " if held else ""
-        return f"{prefix}{budget / (1 << 30):.1f} GB limit. Load a step to estimate capacity."
+        return f"{held} | {budget / (1 << 30):.1f} GB limit. Load a step to estimate capacity."
     if size > budget:
         return f"One frame exceeds the limit. Houdini keeps at least one.{used}"
     frames = min(CACHE_FRAME_CEILING, budget // size)
     measured = (f"{size / (1 << 20):.1f} MB" if size >= 1 << 20
                 else f"{size / 1024:.1f} KB")
     capacity = f"~{frames} fit" if frames != 1 else "~1 fits"
-    label = "Raw + view" if _cache_views(node) else "Largest frame"
-    return f"{held + ' / ' if held else ''}{capacity}{used} | {label} {measured}"
+    label = "Raw + view" if finished else "Largest frame"
+    return f"{held} / {capacity}{used} | {label} {measured}"
 
 
 def memory_status_text(node):

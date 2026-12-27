@@ -5,6 +5,57 @@ import hou
 from test_readpvd_multiblock import scene, reader, display, points
 
 
+def check_counts(n, m):
+    """A hit bypasses the raw cache. A status query must leave both caches alone."""
+    n.setParms({"cache": 1, "cache_view": 1, "cache_memory_gb": .5})
+    raw, views = n.node("cache1"), n.node("view_cache")
+    stages = (n.node("frame_data"), raw, n.node("measure_view"), views)
+
+    def counts():
+        return [stage.cookCount() for stage in stages]
+
+    def status():
+        before = counts()
+        result = m.cache_status_text(n)
+        assert counts() == before, result
+        return result
+
+    m.clear_cache({"node": n})
+    cleared = status()
+    assert "Cleared" in cleared and "0 " in cleared, cleared
+    display(n)
+    first = status()
+    print("After loading one finished view", first)
+    for step in (1, 2):
+        hou.setFrame(step)
+        display(n)
+    before = counts()
+    hou.setFrame(0)
+    pending = status()
+    display(n)
+    hit = status()
+    print("During a frame change", pending)
+    print("After a finished-view hit", hit)
+    assert counts()[0::2] == before[0::2], "revisited frame required a new cook"
+    assert raw.needsToCook() and not views.needsToCook()
+    assert hit.startswith("3 finished views / ~") and "Raw count unavailable" in hit, hit
+    assert pending.startswith("View count pending") and "Cleared" not in pending, pending
+    assert first.startswith("1 finished view / ~") and "Cleared" not in first, first
+    assert "1 raw frame" in first, first
+    m.clear_cache({"node": n})
+    assert "Cleared" in status()
+    n.parm("cache_view").set(0)
+    m.toggle_view_cache({"node": n})
+    display(n)
+    assert status().startswith("1 frame cached / ~")
+    hou.setFrame(1)
+    assert status().startswith("Frame count pending")
+    display(n)
+    assert status().startswith("2 frames cached / ~")
+    n.destroy()
+    print("PASS current counts without cooking skipped or cleared caches")
+
+
 def exercise(n, m):
     n.setParms({"cache": 1, "show_multi_blocks": 1, "cache_view": 1, "cache_memory_gb": .5})
     assert m._cache_views(n)
@@ -69,3 +120,4 @@ if __name__ == "__main__":
         root = Path(tmp)
         scene(root)
         exercise(*reader(root))
+        check_counts(*reader(root))

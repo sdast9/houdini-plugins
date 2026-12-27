@@ -509,8 +509,11 @@ Targets the current build's strict-validated schema — the old fork keys
    leave **Cache Frames** on and use **Preload Playback** once the simulation
    has finished and **Follow Running Simulation** is off. It loads the steps
    that whole frames can actually show, once each, without moving the playhead.
-   **Cache Status** shows the number held and the estimated capacity. Shorten
-   the range if the steps will not fit together. Preloading stops at a gap,
+   **Cache Status** shows the number held and the estimated capacity.
+   With **Cache Finished Views** on, it shows the finished view count first.
+   A saved view can skip the raw cache. Its count may then be unavailable.
+   Pending counts update after a frame cooks. Checking status never loads
+   a frame. Shorten the range if the steps will not fit. Preloading stops at a gap,
    low available memory or the estimated limit.
 3. Use **Auto Range: All Frames** for a consistent scale over the run.
    It checks the entire collection, even with a short playback range.
